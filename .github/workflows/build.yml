@@ -169,6 +169,46 @@ jobs:
           echo "Go toolchain feed: $(git -C feeds/packages/lang/golang rev-parse --short HEAD)"
           echo "Go version: $(sed -n 's/^PKG_VERSION:=//p' feeds/packages/lang/golang/golang/Makefile | head -n 1)"
 
+      - name: 适配并安装 iStore 软件包
+        run: |
+          set -euo pipefail
+          cd openwrt
+
+          # iStore 官方源里的 taskd 版本号带 -rN 后缀，拆分为 PKG_VERSION/PKG_RELEASE。
+          for mf in \
+            feeds/istore/luci/taskd/Makefile \
+            feeds/istore/luci/luci-lib-taskd/Makefile \
+            feeds/istore/luci/luci-lib-xterm/Makefile; do
+            if grep -qE 'PKG_VERSION:=[0-9.]+-r[0-9]+' "$mf"; then
+              echo "修正版本号格式: $mf"
+              sed -i -E 's/PKG_VERSION:=([0-9.]+)-r([0-9]+)/PKG_VERSION:=\1\nPKG_RELEASE:=\2/' "$mf"
+            fi
+          done
+
+          # luci-lib-taskd 需要 >= taskd 1.0.3（与 GXNAS 在 25.12 上验证的修复一致）。
+          TASKD_LIB=feeds/istore/luci/luci-lib-taskd/Makefile
+          sed -i -E 's/^LUCI_EXTRA_DEPENDS:=taskd$/LUCI_EXTRA_DEPENDS:=taskd (>=1.0.3)/' "$TASKD_LIB"
+          if ! grep -qE 'LUCI_EXTRA_DEPENDS:=taskd \(>=' "$TASKD_LIB"; then
+            sed -i -E 's/^LUCI_EXTRA_DEPENDS:=.*/LUCI_EXTRA_DEPENDS:=taskd (>=1.0.3)/' "$TASKD_LIB"
+          fi
+
+          # 25.12 官方 packages 源不再提供 tar/mount-utils 这两个旧硬依赖；
+          # curl 与 libuci-lua 足够 luci-app-store 正常工作。
+          STORE=feeds/istore/luci/luci-app-store/Makefile
+          sed -i 's/^LUCI_DEPENDS:=.*/LUCI_DEPENDS:=+curl +libuci-lua +luci-lib-taskd/' "$STORE"
+          if ! grep -qE 'LUCI_EXTRA_DEPENDS:=luci-lib-taskd \(>=' "$STORE"; then
+            sed -i -E 's/^LUCI_EXTRA_DEPENDS:=.*/LUCI_EXTRA_DEPENDS:=luci-lib-taskd (>=1.0.19)/' "$STORE"
+          fi
+          sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=/' "$STORE"
+          if grep -qE '^PKG_VERSION:=0\.2\.1$' "$STORE"; then
+            sed -i 's/^PKG_VERSION:=0\.2\.1$/PKG_VERSION:=0.2.1-r1/' "$STORE"
+            sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=/' "$STORE"
+          fi
+          echo "===== luci-app-store ====="
+          grep -E 'LUCI_DEPENDS|LUCI_EXTRA_DEPENDS|PKG_VERSION|PKG_RELEASE' "$STORE"
+
+          ./scripts/feeds install -d y -p istore luci-app-store
+
       - name: 安装全部软件源包
         run: |
           set -e

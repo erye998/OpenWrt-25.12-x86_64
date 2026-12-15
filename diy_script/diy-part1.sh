@@ -25,18 +25,19 @@ if [ -f "$MF" ]; then
   ' "$MF" > "$MF.tmp" && mv "$MF.tmp" "$MF"
 fi
 
-# Use the actively maintained LuCI 25.12 tree for all requested LuCI apps.
-# It provides luci-base, luci-compat, luci-theme-argon and most of the whitelist.
-sed -i -E '/^src-git[[:space:]]+(luci|passwall_packages)[[:space:]]/d' feeds.conf.default
+# Use the actively maintained LuCI 25.12 tree for the requested LuCI apps and
+# the official LinkEase iStore feed for luci-app-store/taskd.
+sed -i -E '/^src-git[[:space:]]+(luci|passwall_packages|istore)[[:space:]]/d' feeds.conf.default
 cat >> feeds.conf.default <<'EOF'
 src-git luci https://github.com/coolsnowwolf/luci.git;openwrt-25.12
 src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main
+src-git istore https://github.com/linkease/istore;main
 EOF
 
 # Small, build-independent apps/front-ends vendored in this repository:
 #   * luci-app-accesscontrol        (Lean LuCI master, build include adjusted)
 #   * ddns-go                       (kenzok8/openwrt-packages)
-#   * quickstart stack              (kenzok8/openwrt-packages)
+#   * quickstart + LuCI page        (kenzok8/openwrt-packages)
 #   * wrtbwmon + luci-app-wrtbwmon  (xuanranran/openwrt-package)
 if [ -d "$REPO_ROOT/custom-packages" ]; then
   cp -a "$REPO_ROOT/custom-packages/." package/
