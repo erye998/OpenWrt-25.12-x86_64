@@ -10,7 +10,7 @@
 - Legacy BIOS 启动镜像：`OpenWrt-25.12-x86_64-<时间>-bios.img.gz`
 - `SHA256SUMS`、`config.buildinfo`、`feeds.buildinfo`、`version.buildinfo` 与软件包清单
 
-固件基于 squashfs-combined 镜像，默认管理地址 `http://192.168.18.1`，用户名 `root`，默认密码为空（首次登录后请立即设置密码）。首次启动会自动扩容根分区并初始化主题和插件。
+固件基于 squashfs-combined 镜像，默认管理地址 `http://192.168.10.1`，用户名 `root`，默认密码为空（首次登录后请立即设置密码）。首次启动会自动扩容根分区并初始化主题和插件。
 
 ## 自动构建规则
 
@@ -39,7 +39,7 @@ gh workflow run build.yml --repo erye998/OpenWrt-25.12-x86_64
 因此实际参与编译的是经 25.12 验证的 [openwrt-25.12-x86_64.config](config/openwrt-25.12-x86_64.config)。它来自 [GXNAS 的 25.12 全功能版](https://github.com/gxnas/OpenWrt_Build_R25.12_x64_v6.12) 并已成功编译过，内置 LuCI、Docker、HomeProxy/PassWall/SSR-Plus/OpenClash/MosDNS、AdGuardHome、iStore、Docker、QEMU、NAS 文件共享、硬盘与网络工具等大量插件。重新构建时以这份配置和 [DIY 脚本](diy_script/) 为准：
 
 - [diy-part1.sh](diy_script/diy-part1.sh)：更新软件源，加入 PassWall、iStore、KMS，克隆 AdGuardHome、Argon、Liquid、Lucky、MosDNS v5、Netdata、OpenAppFilter、OpenClash、TurboACC 等包。
-- [diy-part2.sh](diy_script/diy-part2.sh)：设置默认 LAN 为 `192.168.18.1`、conntrack 连接数、ttyd 自动登录、主题与发行标识，修复 netdata 自启及第三方包不符合 apk 规范的版本号。
+- [diy-part2.sh](diy_script/diy-part2.sh)：设置默认 LAN 为 `192.168.10.1`、conntrack 连接数、ttyd 自动登录、主题与发行标识，修复 netdata 自启及第三方包不符合 apk 规范的版本号。
 
 > 如需把原始配置中的某些插件迁移进 25.12 profile，请逐项确认新版 feed 是否存在对应包并先在分支上测试，不要直接把旧配置覆盖 `.config`。
 

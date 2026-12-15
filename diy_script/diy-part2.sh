@@ -11,8 +11,8 @@ echo "============开始 DIY2 配置============="
 build_date=$(TZ=Asia/Shanghai date "+%Y.%m.%d")
 build_name="全功能版"
 
-# 默认 LAN 地址
-sed -i 's/192.168.1.1/192.168.18.1/g' package/base-files/files/bin/config_generate
+# 默认 LAN 地址（管理后台 http://192.168.10.1）
+sed -i 's/192.168.1.1/192.168.10.1/g' package/base-files/files/bin/config_generate
 
 # 最大连接数
 SYSCTL_FILE="package/base-files/files/etc/sysctl.conf"

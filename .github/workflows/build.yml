@@ -36,6 +36,10 @@ env:
   DIY_P2_SH: diy_script/diy-part2.sh
   FILE_NAME: OpenWrt-25.12-x86_64
   TZ: Asia/Shanghai
+  # v2ray-plugin 没有随源码附带 vendor，编译时会从 Go 模块代理下载依赖。
+  # 使用可自动回退的多代理，避免单个代理连接中断导致整个固件构建失败。
+  GOPROXY: https://goproxy.cn|https://goproxy.io|https://proxy.golang.org|direct
+  GOSUMDB: sum.golang.google.cn
 
 jobs:
   check:
@@ -271,6 +275,29 @@ jobs:
           echo "dl 目录大小: $(du -sh dl | cut -f1)"
           df -hT .
 
+      - name: 单独预编译 v2ray-plugin（提前验证 Go 模块下载）
+        run: |
+          set -euo pipefail
+          cd openwrt
+          pkg="package/feeds/passwall_packages/v2ray-plugin"
+          [ -f "$pkg/Makefile" ] || { echo "::error::未找到 $pkg/Makefile，请检查 passwall_packages 软件源"; exit 1; }
+          echo "Go 模块代理: $GOPROXY"
+          success=0
+          for attempt in 1 2 3; do
+            echo "===== 单独编译 v2ray-plugin：第 $attempt 次 ====="
+            if make "$pkg/compile" V=s -j"$(nproc)"; then
+              success=1
+              break
+            fi
+            echo "::warning::v2ray-plugin 第 $attempt 次编译失败，清理临时构建目录后重试"
+            rm -rf build_dir/target-*/v2ray-plugin-*/.go_work build_dir/hostpkg/target-*/v2ray-plugin-* 2>/dev/null || true
+            sleep 5
+          done
+          if [ "$success" != 1 ]; then
+            echo "::error::v2ray-plugin 连续 3 次编译失败，请查看上方 V=s 详细日志"
+            exit 1
+          fi
+
       - name: 编译固件
         id: compile
         run: |
@@ -278,7 +305,7 @@ jobs:
           cd openwrt
           rm -rf build_dir/target-*/intel-microcode-*
           echo "并行编译线程数: $(nproc)"
-          make -j"$(nproc)" || make -j1 || make -j1 V=s
+          make -j"$(nproc)" V=s
           echo "status=success" >> "$GITHUB_OUTPUT"
           echo "FILE_DATE=$(date +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
 
@@ -353,7 +380,7 @@ jobs:
 
           ## 使用提示
 
-          - 默认管理地址：\`http://192.168.18.1\`，用户名 \`root\`，默认无密码；请首次登录后立即修改密码。
+          - 默认管理地址：\`http://192.168.10.1\`，用户名 \`root\`，默认无密码；请首次登录后立即修改密码。
           - 下载后请先用 \`SHA256SUMS\` 校验，再解压 \`.img.gz\` 得到 \`.img\`。
           - 首次启动会自动扩容根分区并初始化插件；插件首次启动可能需要下载数据，请确保网络可用。
           - 升级前请备份配置；从其他分区布局或旧版本升级时建议不保留配置刷写。
