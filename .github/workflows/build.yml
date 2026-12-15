@@ -13,7 +13,7 @@ on:
       - '.github/workflows/build.yml'
       - 'config/openwrt-25.12-x86_64.config'
       - 'diy_script/**'
-      - 'personal/**'
+      - 'custom-packages/**'
       - 'files/**'
   schedule:
     # 北京时间每天 02:23（UTC 18:23）
@@ -36,8 +36,7 @@ env:
   DIY_P2_SH: diy_script/diy-part2.sh
   FILE_NAME: OpenWrt-25.12-x86_64
   TZ: Asia/Shanghai
-  # v2ray-plugin 没有随源码附带 vendor，编译时会从 Go 模块代理下载依赖。
-  # 使用可自动回退的多代理，避免单个代理连接中断导致整个固件构建失败。
+  # Go 后端（xray-core / ddns-go 等）的模块下载代理，单个代理失败自动回退。
   GOPROXY: https://goproxy.cn|https://goproxy.io|https://proxy.golang.org|direct
   GOSUMDB: sum.golang.google.cn
 
@@ -100,7 +99,6 @@ jobs:
         uses: easimon/maximize-build-space@master
         with:
           # 该 runner 的 /mnt 与根分区共用磁盘，两个 LVM 镜像都占用根分区空间。
-          # 给根分区和 /mnt 各留出足够空间，避免 apt 因根分区写满而失败。
           root-reserve-mb: 10240
           temp-reserve-mb: 7168
           swap-size-mb: 8192
@@ -146,96 +144,45 @@ jobs:
           restore-keys: |
             openwrt-2512-x64-dl-
 
-      - name: 加载自定义软件源并执行 DIY 脚本（一）
+      - name: 配置精选软件源并加入仓库内置插件（DIY 一）
         run: |
           set -euo pipefail
           chmod +x "$DIY_P1_SH" "$DIY_P2_SH"
           cd openwrt
           "$GITHUB_WORKSPACE/$DIY_P1_SH"
 
-      - name: 缓存软件源 Git 仓库
-        uses: actions/cache@v4
-        with:
-          path: openwrt/feeds
-          key: openwrt-2512-feeds-${{ env.UPSTREAM_TAG }}-${{ github.run_id }}
-          restore-keys: |
-            openwrt-2512-feeds-${{ env.UPSTREAM_TAG }}-
-            openwrt-2512-feeds-
-
+      # 不缓存 feeds：上游软件源每天变化，而缓存恢复时 actions/cache 不会覆盖
+      # 已命中的目录。精简构建只更新一次软件源，耗时可控且结果确定。
       - name: 更新软件源
         run: |
+          set -e
           cd openwrt
           ./scripts/feeds update -a
 
-      - name: 修复 iStore Makefile 版本格式并安装 luci-app-store
+      - name: 切换为适配 Go 1.26 的 golang 软件源
         run: |
           set -e
           cd openwrt
-          # apk 生态不允许 PKG_VERSION 里出现 -rN，拆成 PKG_VERSION + PKG_RELEASE
-          for mf in \
-            feeds/istore/luci/taskd/Makefile \
-            feeds/istore/luci/luci-lib-taskd/Makefile \
-            feeds/istore/luci/luci-lib-xterm/Makefile
-          do
-            [ -f "$mf" ] || continue
-            if grep -qE 'PKG_VERSION:=[0-9.]+-r[0-9]+' "$mf"; then
-              echo "修复版本格式: $mf"
-              sed -i -E 's/PKG_VERSION:=([0-9.]+)-r([0-9]+)/PKG_VERSION:=\1\nPKG_RELEASE:=\2/' "$mf"
-            fi
-          done
-
-          if [ -f feeds/istore/luci/luci-lib-taskd/Makefile ]; then
-            sed -i -E 's/^LUCI_EXTRA_DEPENDS:=taskd$/LUCI_EXTRA_DEPENDS:=taskd (>=1.0.3)/' \
-              feeds/istore/luci/luci-lib-taskd/Makefile
-            if ! grep -qE 'LUCI_EXTRA_DEPENDS:=taskd \(>=' feeds/istore/luci/luci-lib-taskd/Makefile; then
-              sed -i -E 's/^LUCI_EXTRA_DEPENDS:=.*/LUCI_EXTRA_DEPENDS:=taskd (>=1.0.3)/' \
-                feeds/istore/luci/luci-lib-taskd/Makefile
-            fi
-          fi
-
-          if [ -f feeds/istore/luci/luci-app-store/Makefile ]; then
-            sed -i 's/^LUCI_DEPENDS:=.*/LUCI_DEPENDS:=+curl +libuci-lua +luci-lib-taskd/' \
-              feeds/istore/luci/luci-app-store/Makefile
-            if ! grep -qE 'LUCI_EXTRA_DEPENDS:=luci-lib-taskd \(>=' feeds/istore/luci/luci-app-store/Makefile; then
-              sed -i -E 's/^LUCI_EXTRA_DEPENDS:=.*/LUCI_EXTRA_DEPENDS:=luci-lib-taskd (>=1.0.19)/' \
-                feeds/istore/luci/luci-app-store/Makefile
-            fi
-            sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=/' feeds/istore/luci/luci-app-store/Makefile
-            if grep -qE '^PKG_VERSION:=0\.2\.1$' feeds/istore/luci/luci-app-store/Makefile; then
-              sed -i 's/^PKG_VERSION:=0\.2\.1$/PKG_VERSION:=0.2.1-r1/' feeds/istore/luci/luci-app-store/Makefile
-              sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=/' feeds/istore/luci/luci-app-store/Makefile
-            fi
-            grep -E 'LUCI_DEPENDS|LUCI_EXTRA_DEPENDS|PKG_VERSION|PKG_RELEASE' \
-              feeds/istore/luci/luci-app-store/Makefile || true
-          fi
-          ./scripts/feeds install -d y -p istore luci-app-store
+          rm -rf feeds/packages/lang/golang
+          git clone --depth=1 -b 26.x https://github.com/sbwml/packages_lang_golang feeds/packages/lang/golang
+          test -f feeds/packages/lang/golang/golang/Makefile
+          echo "Go toolchain feed: $(git -C feeds/packages/lang/golang rev-parse --short HEAD)"
+          echo "Go version: $(sed -n 's/^PKG_VERSION:=//p' feeds/packages/lang/golang/golang/Makefile | head -n 1)"
 
       - name: 安装全部软件源包
         run: |
+          set -e
           cd openwrt
           ./scripts/feeds install -a
 
-      - name: 加载 25.12 配置并执行 DIY 脚本（二）
+      - name: 加载精简配置并执行 DIY 脚本（二）
         run: |
           set -euo pipefail
-          [ -d files ] && mv files openwrt/files
+          rm -rf openwrt/files
+          [ -d files ] && cp -a files openwrt/files
           cp "$CONFIG_FILE" openwrt/.config
           cd openwrt
           "$GITHUB_WORKSPACE/$DIY_P2_SH"
-
-      - name: 强制选中 iStore 及其运行依赖
-        run: |
-          set -e
-          cd openwrt
-          for pkg in \
-            curl libuci-lua luci-compat luci-lib-jsonc luci-lib-nixio \
-            luci-lib-taskd luci-lib-xterm taskd coreutils coreutils-stty \
-            coreutils-stat block-mount luci-app-store luci-i18n-store-zh-cn
-          do
-            sed -i "/CONFIG_PACKAGE_${pkg}=/d" .config
-            sed -i "/# CONFIG_PACKAGE_${pkg} is not set/d" .config
-            echo "CONFIG_PACKAGE_${pkg}=y" >> .config
-          done
 
       - name: 缓存工具链与 ccache
         uses: HiGarfield/cachewrtbuild@main
@@ -244,66 +191,63 @@ jobs:
           mixkey: openwrt-2512-x64
           prefix: ${{ env.OPENWRT_PATH }}
 
-      - name: 解析配置并预下载源码包
+      - name: 解析配置、校验插件白名单并预下载源码
+        id: prepare
         run: |
           set -euo pipefail
           cd openwrt
           make defconfig
-          for pkg in \
-            luci-app-store luci-i18n-store-zh-cn luci-lib-taskd luci-lib-xterm taskd
-          do
-            sed -i "/CONFIG_PACKAGE_${pkg}=/d" .config
-            sed -i "/# CONFIG_PACKAGE_${pkg} is not set/d" .config
-            echo "CONFIG_PACKAGE_${pkg}=y" >> .config
-          done
+          # 再跑一次，确保依赖展开稳定
           make defconfig
-          if ! grep -q '^CONFIG_PACKAGE_luci-app-store=y' .config; then
-            echo "::error::luci-app-store 未选中，请检查依赖"
-            ./scripts/feeds list -r istore || true
+
+          required_apps="quickstart netdata diskman store wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol"
+          missing=0
+          for app in $required_apps; do
+            pkg="luci-app-$app"
+            if grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
+              echo "  [whitelist] ${pkg}=y"
+            else
+              echo "::error::白名单插件 ${pkg} 未被选中"
+              missing=1
+            fi
+          done
+          if [ "$missing" != 0 ]; then
+            echo "===== 依赖错误 ====="
+            for app in $required_apps; do
+              pkg="luci-app-$app"
+              test -d "feeds/luci/applications/$pkg" && echo "feed 中存在: $pkg"
+            done
+            make defconfig V=s 2>&1 | tail -n 80 || true
             exit 1
           fi
-          echo "已启用包数量: $(grep -c '^CONFIG_PACKAGE_.*=y$' .config)"
+
+          # PassWall 仅启用 Nftables 透明代理和 Xray 核心，避免引入体积大且
+          # 易受外部下载影响的 V2ray/Sing-box/ShadowsocksR 等可选内核。
+          grep -qx 'CONFIG_PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray=y' .config
+          for opt in Iptables_Transparent_Proxy Geoview SmartDNS Haproxy Hysteria NaiveProxy \
+            Shadowsocks_Rust_Client Shadowsocks_Rust_Server ShadowsocksR_Libev_Client \
+            ShadowsocksR_Libev_Server Shadow_TLS Simple_Obfs SingBox V2ray_Geodata \
+            V2ray_Plugin Xray_Plugin; do
+            if grep -q "^CONFIG_PACKAGE_luci-app-passwall_INCLUDE_${opt}=y$" .config || \
+               grep -q "^CONFIG_PACKAGE_luci-app-passwall_${opt}=y$" .config; then
+              echo "::error::PassWall 可选组件 ${opt} 不应启用"
+              exit 1
+            fi
+          done
+          grep -q '^CONFIG_PACKAGE_netdata=y$' .config
+
+          echo "===== 已启用的 LuCI 应用（含系统自带基础应用） ====="
+          grep -E '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config | sort
+          echo "已启用 CONFIG_PACKAGE_* 数量: $(grep -c '^CONFIG_PACKAGE_.*=y$' .config)"
+          cp .config "$GITHUB_WORKSPACE/lean-config.resolved"
+
+          echo "===== 预下载源码包 ====="
           make download -j"$(nproc)" || make download -j1 V=s
-          # 清理不完整的小文件；大型工具链 tarball 下次可快速重下，不占缓存空间
+          # 只清理明显损坏的极小文件；完整源码包保留给编译与 dl 缓存复用
           find dl -type f -size -1024c -delete 2>/dev/null || true
-          find dl -type f \( \
-            -name 'linux-*.tar.*' -o -name 'gcc-*.tar.*' -o -name 'binutils-*.tar.*' -o \
-            -name 'musl-*.tar.*' -o -name 'glibc-*.tar.*' -o -name 'rustc-*.tar.*' -o \
-            -name 'cargo-*.tar.*' -o -name 'go*.tar.*' -o -name 'cmake-*.tar.*' -o \
-            -name 'llvm-*.tar.*' -o -name 'node-v*.tar.*' \
-          \) -size +20M -delete 2>/dev/null || true
           echo "dl 目录大小: $(du -sh dl | cut -f1)"
           df -hT .
-
-      - name: 准备编译工具链并单独预编译 v2ray-plugin
-        run: |
-          set -euo pipefail
-          cd openwrt
-          pkg="package/feeds/passwall_packages/v2ray-plugin"
-          [ -f "$pkg/Makefile" ] || { echo "::error::未找到 $pkg/Makefile，请检查 passwall_packages 软件源"; exit 1; }
-          # 单独 make 某个软件包不会自动构建 tools/toolchain；必须先安装它们，
-          # 否则会在缺少 staging_dir/host/bin/sed 或交叉编译器时失败。
-          echo "===== 准备主机编译工具 tools/install ====="
-          make tools/install -j"$(nproc)"
-          echo "===== 准备交叉编译工具链 toolchain/install ====="
-          make toolchain/install -j"$(nproc)"
-          df -hT .
-          echo "Go 模块代理: $GOPROXY"
-          success=0
-          for attempt in 1 2 3; do
-            echo "===== 单独编译 v2ray-plugin：第 $attempt 次 ====="
-            if make "$pkg/compile" V=s -j"$(nproc)"; then
-              success=1
-              break
-            fi
-            echo "::warning::v2ray-plugin 第 $attempt 次编译失败，清理临时构建目录后重试"
-            rm -rf build_dir/target-*/v2ray-plugin-*/.go_work build_dir/hostpkg/target-*/v2ray-plugin-* 2>/dev/null || true
-            sleep 5
-          done
-          if [ "$success" != 1 ]; then
-            echo "::error::v2ray-plugin 连续 3 次编译失败，请查看上方 V=s 详细日志"
-            exit 1
-          fi
 
       - name: 编译固件
         id: compile
@@ -312,6 +256,7 @@ jobs:
           cd openwrt
           rm -rf build_dir/target-*/intel-microcode-*
           echo "并行编译线程数: $(nproc)"
+          echo "GOPROXY=$GOPROXY"
           make -j"$(nproc)" V=s
           echo "status=success" >> "$GITHUB_OUTPUT"
           echo "FILE_DATE=$(date +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
@@ -337,12 +282,12 @@ jobs:
           done
           cp "$UEFI_SRC" "$STAGE/${FILE_NAME}-${FILE_DATE}-uefi.img.gz"
           cp "$BIOS_SRC" "$STAGE/${FILE_NAME}-${FILE_DATE}-bios.img.gz"
-          # 同时保留 OpenWrt 原始的构建信息、软件包清单，便于审计与重放
           cp config.buildinfo "$STAGE/config.buildinfo" 2>/dev/null || true
           cp feeds.buildinfo "$STAGE/feeds.buildinfo" 2>/dev/null || true
           cp version.buildinfo "$STAGE/version.buildinfo" 2>/dev/null || true
           cp "openwrt-x86-64-generic.manifest" "$STAGE/" 2>/dev/null || true
           cp sha256sums "$STAGE/openwrt-sha256sums.txt" 2>/dev/null || true
+          cp "$GITHUB_WORKSPACE/lean-config.resolved" "$STAGE/config.resolved" 2>/dev/null || true
           cd "$STAGE"
           sha256sum *.img.gz > SHA256SUMS
           ls -lh
@@ -354,16 +299,22 @@ jobs:
         if: steps.organize.outputs.status == 'success'
         run: |
           set -euo pipefail
-          RELEASE_TAG="${UPSTREAM_TAG}-r$(date +%Y%m%d-%H%M%S)"
+          RELEASE_TAG="${UPSTREAM_TAG}-lean-r$(date +%Y%m%d-%H%M%S)"
           RELEASE_DATE=$(date '+%Y-%m-%d %H:%M:%S %Z')
           echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
           UEFI_NAME="${FILE_NAME}-${FILE_DATE}-uefi.img.gz"
           BIOS_NAME="${FILE_NAME}-${FILE_DATE}-bios.img.gz"
           cat > release.md <<EOF
           <!-- openwrt-upstream: ${UPSTREAM_TAG} -->
-          # OpenWrt ${UPSTREAM_TAG} · x86_64 固件
+          # OpenWrt ${UPSTREAM_TAG} · x86_64 精简固件
 
           由 GitHub Actions 从 OpenWrt 官方源码自动构建，支持 **UEFI** 与传统 **BIOS** 启动。
+
+          ## 本次启用的插件（白名单）
+
+          \`luci-app-quickstart\` · \`luci-app-netdata\` · \`luci-app-diskman\` · \`luci-app-store\` · \`luci-app-wrtbwmon\` · \`luci-app-passwall\` · \`luci-app-ddns-go\` · \`luci-app-dockerman\` · \`luci-app-ttyd\` · \`luci-app-udpxy\` · \`luci-app-upnp\` · \`luci-app-accesscontrol\` · \`luci-app-wol\`
+
+          其余第三方插件（包括 turboacc、arpbind、poweroff、ramfree 等）均未启用。PassWall 仅启用 **Nftables 透明代理 + Xray 核心**，其余可选内核/插件关闭。默认主题为 Argon。
 
           ## 构建信息
 
@@ -383,13 +334,13 @@ jobs:
           - **UEFI 启动**：\`${UEFI_NAME}\`（适用于大多数现代主板）
           - **Legacy BIOS 启动**：\`${BIOS_NAME}\`
           - 校验文件：\`SHA256SUMS\`
-          - 同时附带 \`config.buildinfo\`、\`feeds.buildinfo\`、\`version.buildinfo\` 与软件包清单，便于核对与复现。
+          - 同时附带 \`config.buildinfo\`、\`feeds.buildinfo\`、\`version.buildinfo\`、\`config.resolved\` 与软件包清单，便于核对与复现。
 
           ## 使用提示
 
           - 默认管理地址：\`http://192.168.10.1\`，用户名 \`root\`，默认无密码；请首次登录后立即修改密码。
           - 下载后请先用 \`SHA256SUMS\` 校验，再解压 \`.img.gz\` 得到 \`.img\`。
-          - 首次启动会自动扩容根分区并初始化插件；插件首次启动可能需要下载数据，请确保网络可用。
+          - iStore 为预编译前端；PassWall、DDNS-Go、Docker 等首次使用可能需要联网下载数据或容器镜像。
           - 升级前请备份配置；从其他分区布局或旧版本升级时建议不保留配置刷写。
 
           ## 自动构建
@@ -405,7 +356,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          name: OpenWrt ${{ needs.check.outputs.upstream_tag }} x86_64 · ${{ github.run_number }}
+          name: OpenWrt ${{ needs.check.outputs.upstream_tag }} x86_64 精简固件 · ${{ github.run_number }}
           tag_name: ${{ steps.tag.outputs.release_tag }}
           body_path: release.md
           files: ${{ env.FIRMWARE }}/*
@@ -430,7 +381,7 @@ jobs:
             +
             ( [.[] | select((.key | test("openwrt-2512-x64")) and (.key | startswith("openwrt-2512-x64-dl-") | not))] | sort_by(.createdAt) | reverse | .[1:] | map(.id) )
             +
-            ( [.[] | select(.key | startswith("openwrt-2512-feeds-"))] | sort_by(.createdAt) | reverse | .[1:] | map(.id) )
+            ( [.[] | select(.key | startswith("openwrt-2512-feeds-"))] | map(.id) )
             | unique | .[]
           ')
           if [ -z "$delete_ids" ]; then

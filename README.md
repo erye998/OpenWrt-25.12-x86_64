@@ -1,87 +1,87 @@
-# OpenWrt 25.12 x86_64 自动构建仓库
+# OpenWrt 25.12 x86_64 精简自动构建
 
-使用 **GitHub Actions** 从 [OpenWrt 官方源码](https://github.com/openwrt/openwrt) 编译 x86_64 固件，并自动发布到本仓库的 **Releases**。当前跟踪 `openwrt-25.12` 分支的最新稳定版 tag（截至创建时为 `v25.12.6`）。
+使用 **GitHub Actions** 从 [OpenWrt 官方源码](https://github.com/openwrt/openwrt) 构建 x86_64 固件，并发布到本仓库的 **Releases**。当前跟踪 `openwrt-25.12` 分支最新的稳定版 tag（创建时为 `v25.12.6`）。
 
-> 说明：OpenWrt 官方没有 `25.10` 版本。25.12 是 2025 年发布周期的最新稳定系列，此前最新的是 24.10，因此本项目使用 **25.12**。
+> OpenWrt 官方没有 `25.10` 版本。`25.12` 是 2025 年发布周期的最新稳定系列（上一个版本是 24.10），所以本项目使用 **25.12**。
 
-## 发布内容
+## 一、启用哪些插件
 
-- UEFI 启动镜像：`OpenWrt-25.12-x86_64-<时间>-uefi.img.gz`
-- Legacy BIOS 启动镜像：`OpenWrt-25.12-x86_64-<时间>-bios.img.gz`
-- `SHA256SUMS`、`config.buildinfo`、`feeds.buildinfo`、`version.buildinfo` 与软件包清单
+实际编译配置是 [`config/openwrt-25.12-x86_64.config`](config/openwrt-25.12-x86_64.config)。按用户最终确认的截图，只启用下面 **13 个第三方 LuCI 应用**，其他第三方插件默认不选：
 
-固件基于 squashfs-combined 镜像，默认管理地址 `http://192.168.10.1`，用户名 `root`，默认密码为空（首次登录后请立即设置密码）。首次启动会自动扩容根分区并初始化主题和插件。
+| # | 插件名 | 作用 | 源码来源 |
+| --- | --- | --- | --- |
+| 1 | `luci-app-quickstart` | 快速设置 / 首页仪表盘 | kenzok8/openwrt-packages |
+| 2 | `luci-app-netdata` | Netdata 实时监控界面 | Lean LuCI `openwrt-25.12` + 官方 netdata 1.33.1 后端 |
+| 3 | `luci-app-diskman` | 磁盘 / 分区管理 | Lean LuCI `openwrt-25.12` |
+| 4 | `luci-app-store`（iStore） | 应用商店 | kenzok8/openwrt-packages |
+| 5 | `luci-app-wrtbwmon` | 实时流量统计界面 | xuanranran/openwrt-package |
+| 6 | `luci-app-passwall` | 代理上网（PassWall） | Lean LuCI `openwrt-25.12` |
+| 7 | `luci-app-ddns-go` | DDNS-Go 动态域名界面 | kenzok8/openwrt-packages + 后端 `ddns-go` 6.18.2 |
+| 8 | `luci-app-dockerman` | Docker 管理界面 | Lean LuCI `openwrt-25.12` + 官方 Docker 后端 |
+| 9 | `luci-app-ttyd` | Web 终端 | Lean LuCI `openwrt-25.12` + 官方 ttyd 后端 |
+| 10 | `luci-app-udpxy` | UDP 组播转 HTTP 代理界面 | Lean LuCI `openwrt-25.12` + 官方 udpxy 后端 |
+| 11 | `luci-app-upnp` | UPnP 端口映射界面 | Lean LuCI `openwrt-25.12` + 官方 miniupnpd 后端 |
+| 12 | `luci-app-accesscontrol` | 上网时间访问控制 | Lean LuCI master（旧版 Lua 应用，内置仓库） |
+| 13 | `luci-app-wol` | 网络唤醒 | Lean LuCI `openwrt-25.12` + 官方 etherwake 后端 |
 
-## 自动构建规则
+说明：
+
+- 系统必需的 LuCI 基础组件（`luci`、`luci-compat`、`luci-lua-runtime`、`luci-lib-jsonc`、`luci-lib-nixio`、`luci-app-firewall`、`luci-app-package-manager`）以及默认主题 Bootstrap / Argon 会随固件安装，它们不算额外第三方插件。
+- **PassWall 仅启用 Nftables 透明代理 + Xray 核心**；V2ray-Plugin、Xray-Plugin、Sing-box、Hysteria、ShadowsocksR、NaiveProxy 等可选组件全部关闭，避免臃肿和外部 Go 模块下载失败。
+- 其他第三方插件（TurboACC、arpbind、poweroff、ramfree 等）**没有启用**。iStore 中未预装的软件可以按需自行安装。
+- 旧版全功能 GXNAS 配置保留在 [`config/original-legacy.config`](config/original-legacy.config) 仅供对照；你最初提供的 24.10 时代配置也仅作历史参考，**不参与编译**。
+- 第三方 LuCI 前端的源码以文件形式内置在 [`custom-packages/`](custom-packages/)，构建时不需要从不可靠的第三方软件源在线克隆；运行时依赖由 OpenWrt feeds 解析。各内置目录版本：`ddns-go 6.18.2`、`luci-app-quickstart 0.18.0-r1`、`quickstart 0.18.0`、`luci-app-store 0.2.1-r1`、`luci-lib-taskd 1.0.26`、`luci-lib-xterm 4.18.0`、`taskd 1.0.3-r2`、`luci-app-wrtbwmon 2.0.13`、`wrtbwmon 1.2.1-r3`、`luci-app-accesscontrol 1-r11`。
+
+## 二、固件默认设置
+
+- 目标：`x86_64 / generic`，SquashFS combined 镜像，同时输出 UEFI 与 Legacy BIOS 两种启动镜像，根分区默认 968 MB。
+- 默认管理地址：`http://192.168.10.1`，用户名 `root`，**默认密码为空**，首次登录后请立刻设置密码。
+- 默认语言简体中文、时区 `Asia/Shanghai`，首选 Argon 主题。
+- 主机名 `OpenWrt-25.12`；NTP：阿里云、腾讯云、Apple、微软。
+- `conntrack_max=65535`；ttyd 配置为自动以 root 登录（仅适合受信任内网，公网使用请自行修改或关闭）。
+- Netdata 使用官方轻量后端（`/etc/netdata/netdata.conf`、端口 19999），首次启动自动设为开机自启。
+- 没有 GXNAS 品牌、个人 Logo、Liquid 主题或 turboacc 等定制文件。
+
+## 三、发布内容
+
+每次成功构建生成一个独立 Release（tag 形如 `v25.12.6-lean-rYYYYMMDD-HHMMSS`）：
+
+- `OpenWrt-25.12-x86_64-<时间>-uefi.img.gz`：UEFI 启动镜像（大多数现代主板）
+- `OpenWrt-25.12-x86_64-<时间>-bios.img.gz`：Legacy BIOS 启动镜像
+- `SHA256SUMS`：两个镜像的 SHA-256 校验值
+- `config.buildinfo`、`feeds.buildinfo`、`version.buildinfo`、`config.resolved`、`openwrt-x86-64-generic.manifest`：构建配置、软件源提交、版本、依赖解析后的实际配置和完整软件包清单
+- `openwrt-sha256sums.txt`：OpenWrt 原始校验清单
+
+刷写前先校验：`sha256sum -c SHA256SUMS`；解压 `.img.gz` 得到 `.img` 后再写入目标盘。升级前备份配置。
+
+## 四、自动构建规则
 
 | 触发方式 | 行为 |
 | --- | --- |
-| 每日定时检查（北京时间约 02:23） | 查询 OpenWrt `v25.12.*` 最新稳定版 tag；与本仓库最近一次 Release 记录的上游版本不同，就自动编译并发布 |
-| 手动运行 `Build OpenWrt 25.12 x86_64` 工作流 | 立即按当前上游最新稳定版 tag 编译并发布 |
-| 向 `main` 推送构建相关文件 | 立即重新编译并发布 |
+| 每日定时检查（Cron `23 18 * * *`，北京时间约 02:23） | 读取 OpenWrt 最新的 `v25.12.*` 稳定 tag，与本仓库最近一次 Release 中记录的 `<!-- openwrt-upstream: ... -->` 比较；出现更新的稳定版且尚未成功发布时自动编译并发布 |
+| 手动运行 `Build OpenWrt 25.12 x86_64` | 立即按当前上游最新稳定 tag 编译并发布 |
+| 推送构建相关文件到 `main` | 立即重新编译并发布（修改 `config/`、`diy_script/`、`custom-packages/`、`files/` 或 workflow） |
 
-自动检测不依赖个人 Token：工作流使用内置 `GITHUB_TOKEN` 查询上游 tag 与本仓库 Release。上一次成功发布的对应上游版本记录在每个 Release 正文开头的隐藏标记中；如果上一次构建失败、没有产生 Release，下一次定时检查会自动重试。
-
-同一时刻只允许一个完整构建，手动运行和定时检查会排队，不会中途取消正在编译的任务。
-
-### 手动触发
-
-在 GitHub 网页的 **Actions → Build OpenWrt 25.12 x86_64 → Run workflow**，或者使用 GitHub CLI：
+- 自动构建只针对**正式稳定版 tag**（排除 alpha/beta/rc），不会因上游分支每个日常提交而频繁发布。
+- 如果某次自动构建失败、该版本还没有产生 Release，则下一次定时检查会继续重试。手动触发与 push 永远直接构建。
+- 同一时刻只跑一个完整构建（`concurrency`），不会中途取消正在进行的编译。
+- 手动触发：GitHub 网页 **Actions → Build OpenWrt 25.12 x86_64 → Run workflow**，或：
 
 ```bash
 gh workflow run build.yml --repo erye998/OpenWrt-25.12-x86_64
 ```
 
-## 配置说明（请先阅读）
+## 五、工作流步骤
 
-你提供的 [原始配置文件](config/original-legacy.config) 已原样保存在仓库中。它包含约 816 个启用包，带有 `opkg`、`CONFIG_DEFAULT_opkg` 等旧版 24.10 时代的选项和不少第三方插件，与 OpenWrt 25.12 的 `apk` 包管理及新版 feed 不直接兼容；直接拿它编译会因缺失/冲突的软件包失败。
+1. `check`：查询上游最新稳定 tag、读取最近 Release 的版本标记，决定是否构建。
+2. 释放磁盘（移除 .NET/Android/Haskell/CodeQL/Docker 镜像），安装编译依赖，浅克隆官方源码到该 tag。
+3. 恢复 `dl` 源码包缓存；执行 [`diy-part1.sh`](diy_script/diy-part1.sh)：修正 x86 `intel-microcode` 并行打包、配置精选软件源、把 [`custom-packages/`](custom-packages/) 复制到 `package/`。
+4. `scripts/feeds update -a`；用 `sbwml/packages_lang_golang` `26.x` 替换官方 golang feed（适配 Go 1.26）；`scripts/feeds install -a`。
+5. 加载精简 `.config`，执行 [`diy-part2.sh`](diy_script/diy-part2.sh)：LAN 地址、conntrack、ttyd、Argon 默认主题等小改动。
+6. 恢复工具链/ccache；`make defconfig` 展开依赖；**断言 13 个白名单插件全部被选中、PassWall 仅 Nftables + Xray、其他可选引擎关闭**；`make download` 预下载源码。
+7. `make -j$(nproc) V=s` 并行编译（失败时日志完整保留）；收集 UEFI/BIOS 镜像、生成 `SHA256SUMS` 与构建信息。
+8. `softprops/action-gh-release` 创建 Release 并上传全部文件；最后清理旧 Actions 缓存，尽量把占用控制在约 10 GB。
 
-因此实际参与编译的是经 25.12 验证的 [openwrt-25.12-x86_64.config](config/openwrt-25.12-x86_64.config)。它来自 [GXNAS 的 25.12 全功能版](https://github.com/gxnas/OpenWrt_Build_R25.12_x64_v6.12) 并已成功编译过，内置 LuCI、Docker、HomeProxy/PassWall/SSR-Plus/OpenClash/MosDNS、AdGuardHome、iStore、Docker、QEMU、NAS 文件共享、硬盘与网络工具等大量插件。重新构建时以这份配置和 [DIY 脚本](diy_script/) 为准：
+冷构建需要重新下载工具链和源码、耗时较长（约 2–4 小时，视 GitHub runner 和网络而定）；点击 **Re-run all jobs** 或启用缓存命中后会快一些。构建过程中任何一步失败都不会发布半成品 Release。
 
-- [diy-part1.sh](diy_script/diy-part1.sh)：更新软件源，加入 PassWall、iStore、KMS，克隆 AdGuardHome、Argon、Liquid、Lucky、MosDNS v5、Netdata、OpenAppFilter、OpenClash、TurboACC 等包。
-- [diy-part2.sh](diy_script/diy-part2.sh)：设置默认 LAN 为 `192.168.10.1`、conntrack 连接数、ttyd 自动登录、主题与发行标识，修复 netdata 自启及第三方包不符合 apk 规范的版本号。
-
-> 如需把原始配置中的某些插件迁移进 25.12 profile，请逐项确认新版 feed 是否存在对应包并先在分支上测试，不要直接把旧配置覆盖 `.config`。
-
-## 工作流主要步骤
-
-1. 检测上游最新 `v25.12.*` 稳定版 tag，并判断是否需要构建。
-2. 释放磁盘空间（移除 .NET、Android、Haskell、CodeQL 与 Docker 镜像）。
-3. 安装编译依赖，浅克隆 OpenWrt 源码并检出待构建的版本 tag。
-4. 执行软件源与 DIY 脚本，更新/安装 feeds，修复 iStore 的 apk 版本格式。
-5. 载入配置，`make defconfig` 解析依赖，预下载源码包。
-6. 使用 ccache/工具链缓存并行编译；失败时自动退回单线程以便保留精确错误日志。
-7. 整理 UEFI / BIOS 固件、生成 `SHA256SUMS` 与软件复用文件，发布 Release。
-8. 清理旧缓存，把 Actions 总缓存控制在约 10 GB 内。
-
-首次冷构建耗时较长（同类全功能配置约 3 小时），之后命中 ccache 和 dl 缓存会明显加快。
-
-## 目录结构
-
-```text
-.github/workflows/build.yml        # 检测新版本、编译、发布 Release
-config/openwrt-25.12-x86_64.config # 实际编译用的 25.12 配置
-config/original-legacy.config      # 你提供的原始配置（仅供参考/迁移）
-diy_script/                        # feeds、插件克隆与配置修订脚本
-files/                             # 注入到固件的默认设置（中文、NTP、netdata 等）
-personal/                          # Argon/Liquid 主题 footer、banner 等资源
-LICENSE                            # MIT（保留上游 P3TERX/GXNAS 版权）
-```
-
-## 刷写与升级
-
-1. 从 [Releases](../../releases/latest) 下载 UEFI 或 BIOS 镜像及 `SHA256SUMS`。
-2. 校验：`sha256sum -c SHA256SUMS`（保留文件名）；然后解压 `.img.gz` 得到 `.img`。
-3. 写入 U 盘或磁盘（示例）：`gunzip -c <镜像>.img.gz | sudo dd of=/dev/sdX bs=4M status=progress conv=fsync`，或使用 balenaEtcher / Rufus。
-4. 新设备首次启动会自动把根分区扩展到可用空间；升级已有固件前请备份配置。
-
-## 定制
-
-- 修改软件包：编辑 `config/openwrt-25.12-x86_64.config` 后在网页或 CLI 手动触发工作流。
-- 修改上游分支或源码：调整工作流顶部 `REPO_BRANCH` 及 tag 检测规则。
-- 修改默认 LAN/主题/启动项：编辑 `diy_script/diy-part2.sh` 与 `files/`。
-- 想临时跳过“仅新版本才构建”的限制：使用手动触发即可；定时任务始终会比较最新 Release 记录的上游版本。
-
-## 来源与许可
-
-本仓库的工作流与 DIY 脚本改编自 [gxnas/OpenWrt_Build_R25.12_x64_v6.12](https://github.com/gxnas/OpenWrt_Build_R25.12_x64_v6.12)，其许可证为 MIT（原始版权 P3TERX）。固件包含的第三方插件分别遵循各自上游许可证；OpenWrt 是 OpenWrt 项目的商标。
+依赖与设计来源：[GXNAS/OpenWrt_Build_R25.12_x64_v6.12](https://github.com/gxnas/OpenWrt_Build_R25.12_x64_v6.12)（MIT，见 [`LICENSE`](LICENSE)）、P3TERX Actions 模板、coolsnowwolf/luci、OpenWrt 官方 packages / PassWall / kenzok8 / xuanranran / istore 社区源码（各包版权归原作者所有）。

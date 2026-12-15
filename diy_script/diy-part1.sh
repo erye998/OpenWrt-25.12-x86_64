@@ -1,14 +1,17 @@
 #!/bin/bash
 #
-# OpenWrt DIY script part 1 (Before feeds update)
-# Adapted for official openwrt/openwrt v25.12.
+# OpenWrt 25.12 lean build - part 1 (runs before `scripts/feeds update -a`)
+# Only the feeds and packages needed by the requested LuCI applications are added.
 #
+set -euo pipefail
 
-set -e
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+REPO_ROOT="${GITHUB_WORKSPACE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 
-echo "============开始 DIY1 配置============="
+echo "========== DIY part 1: feeds and vendored packages =========="
 
-# ---------- 修复 intel-microcode 构建报错 ----------
+# Known x86 intel-microcode parallel-build fix (the official recipe may race
+# while creating the ipkg staging directory).
 MF="package/firmware/intel-microcode/Makefile"
 if [ -f "$MF" ]; then
   awk '
@@ -20,75 +23,27 @@ if [ -f "$MF" ]; then
     }
     { print }
   ' "$MF" > "$MF.tmp" && mv "$MF.tmp" "$MF"
-  echo "已修复 intel-microcode Makefile"
-else
-  echo "未找到 intel-microcode Makefile，跳过修复"
 fi
 
-mkdir -p package/base-files/files/etc/uci-defaults
-
-# 第三方软件源（官方 OpenWrt 25.12 推荐）
-sed -i '/^src-git \(passwall_packages\|passwall_luci\|istore\|kms\) /d' feeds.conf.default
+# Use the actively maintained LuCI 25.12 tree for all requested LuCI apps.
+# It provides luci-base, luci-compat, luci-theme-argon and most of the whitelist.
+sed -i -E '/^src-git[[:space:]]+(luci|passwall_packages)[[:space:]]/d' feeds.conf.default
 cat >> feeds.conf.default <<'EOF'
+src-git luci https://github.com/coolsnowwolf/luci.git;openwrt-25.12
 src-git passwall_packages https://github.com/Openwrt-Passwall/openwrt-passwall-packages.git;main
-src-git passwall_luci https://github.com/Openwrt-Passwall/openwrt-passwall.git;main
-src-git kms https://github.com/gaoderby/luci-app-kms.git;main
-src-git istore https://github.com/linkease/istore;main
 EOF
 
-# AdGuardHome 插件
-rm -rf package/luci-app-adguardhome
-git clone --depth=1 https://github.com/kongfl888/luci-app-adguardhome package/luci-app-adguardhome
+# Small, build-independent apps/front-ends vendored in this repository:
+#   * luci-app-accesscontrol        (Lean LuCI master, build include adjusted)
+#   * ddns-go                       (kenzok8/openwrt-packages)
+#   * quickstart stack              (kenzok8/openwrt-packages)
+#   * wrtbwmon + luci-app-wrtbwmon  (xuanranran/openwrt-package)
+if [ -d "$REPO_ROOT/custom-packages" ]; then
+  cp -a "$REPO_ROOT/custom-packages/." package/
+fi
 
-# Argon 主题
-rm -rf package/luci-theme-argon package/luci-app-argon-config
-git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
-git clone --depth=1 https://github.com/jerrykuku/luci-app-argon-config.git package/luci-app-argon-config
-
-# EasyTier 插件
-rm -rf package/luci-app-easytier
-git clone --depth=1 https://github.com/EasyTier/luci-app-easytier.git package/luci-app-easytier
-
-# Liquid 主题
-git clone https://github.com/xylz0928/luci-theme-liquid.git package/luci-theme-liquid
-
-# Lucky 插件
-rm -rf package/lucky
-git clone --depth=1 https://github.com/gdy666/luci-app-lucky.git package/lucky
-
-# MosDNS v5 插件
-rm -rf feeds/packages/lang/golang
-git clone --depth=1 https://github.com/sbwml/packages_lang_golang -b 26.x feeds/packages/lang/golang
-rm -rf feeds/packages/net/v2ray-geodata
-rm -rf package/mosdns package/v2ray-geodata
-git clone --depth=1 https://github.com/sbwml/luci-app-mosdns -b v5 package/mosdns
-git clone --depth=1 https://github.com/sbwml/v2ray-geodata package/v2ray-geodata
-
-# Netdata 插件
-rm -rf package/luci-app-netdata
-git clone --depth=1 https://github.com/sirpdboy/luci-app-netdata package/luci-app-netdata
-
-# OpenAppFilter 插件
-rm -rf package/OpenAppFilter
-git clone --depth=1 https://github.com/destan19/OpenAppFilter.git package/OpenAppFilter
-
-# OpenClash 插件
-rm -rf package/OpenClash
-git clone --depth=1 https://github.com/vernesong/OpenClash.git package/OpenClash
-
-# Poweroffdevice 插件
-rm -rf package/luci-app-poweroffdevice
-git clone --depth=1 https://github.com/sirpdboy/luci-app-poweroffdevice.git package/luci-app-poweroffdevice
-
-# Turboacc 插件
-rm -rf package/turboacc
-curl -fsSL https://raw.githubusercontent.com/chenmozhijin/turboacc/luci/add_turboacc.sh -o /tmp/add_turboacc.sh
-bash /tmp/add_turboacc.sh
-rm -f /tmp/add_turboacc.sh
-
-# 添加 istore
-./scripts/feeds update istore
-./scripts/feeds install -d y -p istore luci-app-store
-
-
-echo "=============DIY1 配置完成============"
+echo "Feeds configured:"
+grep '^src-git' feeds.conf.default
+echo "Vendored packages:"
+find package -maxdepth 1 -mindepth 1 -type d -printf '%f\n' | sort
+echo "========== DIY part 1 complete =========="
