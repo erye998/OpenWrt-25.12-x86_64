@@ -2,11 +2,9 @@
 
 使用 **GitHub Actions** 从 [OpenWrt 官方源码](https://github.com/openwrt/openwrt) 构建 x86_64 固件，并发布到本仓库的 **Releases**。当前跟踪 `openwrt-25.12` 分支最新的稳定版 tag（创建时为 `v25.12.6`）。
 
-> OpenWrt 官方没有 `25.10` 版本。`25.12` 是 2025 年发布周期的最新稳定系列（上一个版本是 24.10），所以本项目使用 **25.12**。
-
 ## 一、启用哪些插件
 
-实际编译配置是 [`config/openwrt-25.12-x86_64.config`](config/openwrt-25.12-x86_64.config)。按用户最终确认的截图，只启用下面 **13 个第三方 LuCI 应用**，其他第三方插件默认不选：
+实际编译配置是 [`config/openwrt-25.12-x86_64.config`](config/openwrt-25.12-x86_64.config)。
 
 | # | 插件名 | 作用 | 源码来源 |
 | --- | --- | --- | --- |
