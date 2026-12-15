@@ -213,6 +213,8 @@ jobs:
           done
           if [ "$missing" != 0 ]; then
             echo "===== 依赖错误 ====="
+            echo "----- 白名单相关配置（用于定位缺失依赖） -----"
+            grep -E '^#? ?CONFIG_PACKAGE_(luci-app-(quickstart|store)|luci-lib-(taskd|xterm)|taskd|quickstart|curl|tar|mount-utils|parted|smart|coreutils|script-utils)' .config | sort || true
             for app in $required_apps; do
               pkg="luci-app-$app"
               test -d "feeds/luci/applications/$pkg" && echo "feed 中存在: $pkg"

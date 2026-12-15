@@ -25,6 +25,12 @@ for appdir in package/feeds/luci/luci-app-*; do
   esac
 done
 
+# `scripts/feeds install -a` builds its package index while symlinks are still
+# being created, so custom LuCI packages can be recorded with unresolved
+# dependencies. Drop that stale metadata and rebuild it from the final,
+# pruned package tree during `make defconfig`.
+rm -rf tmp
+
 # Default LAN address: http://192.168.10.1
 sed -i 's/192.168.1.1/192.168.10.1/g' package/base-files/files/bin/config_generate
 
