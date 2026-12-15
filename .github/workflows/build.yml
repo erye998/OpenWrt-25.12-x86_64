@@ -209,6 +209,20 @@ jobs:
 
           ./scripts/feeds install -d y -p istore luci-app-store
 
+      - name: 适配 lucihttp 源码归档校验
+        run: |
+          set -euo pipefail
+          cd openwrt
+          mf=feeds/luci/contrib/package/lucihttp/Makefile
+          test -f "$mf"
+          # Lean LuCI 固定提交 9b5b683f，但其 PKG_MIRROR_HASH 是按旧版 GitHub
+          # 归档格式生成的；当前 GitHub/git archive 生成的压缩包哈希已变化。
+          # 源码仍锁定在 PKG_SOURCE_VERSION（git 会校验提交对象），这里仅跳过
+          # 对镜像压缩包的哈希校验，避免下载后重试仍然失败的循环。
+          sed -i -E 's/^PKG_MIRROR_HASH:=.*/PKG_MIRROR_HASH:=skip/' "$mf"
+          echo "===== lucihttp 源码校验设置 ====="
+          grep -E '^(PKG_SOURCE_PROTO|PKG_SOURCE_VERSION|PKG_MIRROR_HASH):=' "$mf"
+
       - name: 安装全部软件源包
         run: |
           set -e
