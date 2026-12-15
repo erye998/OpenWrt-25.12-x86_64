@@ -95,7 +95,10 @@ jobs:
       - name: 最大化构建空间
         uses: easimon/maximize-build-space@master
         with:
-          root-reserve-mb: 2048
+          # 该 runner 的 /mnt 与根分区共用磁盘，两个 LVM 镜像都占用根分区空间。
+          # 给根分区和 /mnt 各留出足够空间，避免 apt 因根分区写满而失败。
+          root-reserve-mb: 10240
+          temp-reserve-mb: 7168
           swap-size-mb: 8192
           remove-dotnet: 'true'
           remove-android: 'true'
