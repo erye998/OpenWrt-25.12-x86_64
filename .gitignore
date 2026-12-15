@@ -1,0 +1,7 @@
+# 本地构建产物与日志
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+work/
+release-files/

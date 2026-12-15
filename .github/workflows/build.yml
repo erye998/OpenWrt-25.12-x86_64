@@ -1,0 +1,406 @@
+name: Build OpenWrt 25.12 x86_64
+
+# 触发方式：
+#   1. 推送到 main 且修改了构建相关文件：立即编译
+#   2. 手动运行（Actions → Run workflow / gh workflow run）：立即编译
+#   3. 每天定时检查：上游 OpenWrt 25.12 发布新的稳定版 tag 时自动编译
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '.github/workflows/build.yml'
+      - 'config/openwrt-25.12-x86_64.config'
+      - 'diy_script/**'
+      - 'personal/**'
+      - 'files/**'
+  schedule:
+    # 北京时间每天 02:23（UTC 18:23）
+    - cron: '23 18 * * *'
+
+permissions:
+  actions: write
+  contents: write
+
+# 同一时间只跑一个完整构建；定时检查和手动构建不会互相取消
+concurrency:
+  group: openwrt-2512-x64
+  cancel-in-progress: false
+
+env:
+  REPO_URL: https://github.com/openwrt/openwrt
+  REPO_BRANCH: openwrt-25.12
+  CONFIG_FILE: config/openwrt-25.12-x86_64.config
+  DIY_P1_SH: diy_script/diy-part1.sh
+  DIY_P2_SH: diy_script/diy-part2.sh
+  FILE_NAME: OpenWrt-25.12-x86_64
+  TZ: Asia/Shanghai
+
+jobs:
+  check:
+    name: 检测上游新版本
+    runs-on: ubuntu-24.04
+    outputs:
+      should_build: ${{ steps.detect.outputs.should_build }}
+      upstream_tag: ${{ steps.detect.outputs.upstream_tag }}
+    steps:
+      - name: 查询 OpenWrt 25.12 最新稳定版
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          # 只接受稳定版 v25.12.N（排除 rc / beta / alpha）
+          UPSTREAM_TAG=$(git ls-remote --tags --refs "$REPO_URL.git" 'refs/tags/v25.12.*' \
+            | awk '{print $2}' | sed 's#refs/tags/##' \
+            | grep -Ev -- '-(rc|beta|alpha)' | sort -V | tail -n 1 || true)
+          if [ -z "$UPSTREAM_TAG" ]; then
+            echo "::error::无法从上游读取 v25.12.* 版本号"
+            exit 1
+          fi
+          echo "OpenWrt 最新稳定版: $UPSTREAM_TAG"
+          echo "upstream_tag=$UPSTREAM_TAG" >> "$GITHUB_OUTPUT"
+
+          # 上一次成功发布的固件在 Release 正文里记录了它对应的上游版本
+          PUBLISHED_TAG=$(gh release view --repo "$GITHUB_REPOSITORY" --json body -q .body 2>/dev/null \
+            | sed -n 's/^<!-- openwrt-upstream: \(.*\) -->$/\1/p' | head -n 1 || true)
+          echo "本仓库最近一次发布的上游版本: ${PUBLISHED_TAG:-无}"
+
+          SHOULD_BUILD=false
+          case "${{ github.event_name }}" in
+            push|workflow_dispatch)
+              SHOULD_BUILD=true
+              ;;
+            schedule)
+              # 上游发布了新版本，或还没有任何一次发布记录（例如上次构建失败）
+              if [ "$UPSTREAM_TAG" != "$PUBLISHED_TAG" ]; then
+                SHOULD_BUILD=true
+              fi
+              ;;
+          esac
+          echo "本次是否构建: $SHOULD_BUILD"
+          echo "should_build=$SHOULD_BUILD" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 编译 x86_64 固件并发布 Release
+    needs: check
+    if: needs.check.outputs.should_build == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    env:
+      UPSTREAM_TAG: ${{ needs.check.outputs.upstream_tag }}
+    steps:
+      - name: 最大化构建空间
+        uses: easimon/maximize-build-space@master
+        with:
+          root-reserve-mb: 2048
+          swap-size-mb: 8192
+          remove-dotnet: 'true'
+          remove-android: 'true'
+          remove-haskell: 'true'
+          remove-codeql: 'true'
+          remove-docker-images: 'true'
+
+      - name: 检出仓库
+        uses: actions/checkout@v4
+
+      - name: 初始化构建环境
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          set -e
+          sudo timedatectl set-timezone "$TZ"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang flex bison g++ gawk gcc gettext git \
+            libncurses-dev libssl-dev python3 python3-setuptools rsync \
+            swig unzip wget curl xsltproc zstd file
+          sudo mkdir -p /workdir
+          sudo chown "$USER:$GROUPS" /workdir
+
+      - name: 检出上游 OpenWrt 源码（固定到待发布的版本 tag）
+        run: |
+          set -euo pipefail
+          git clone --depth=1 --filter=blob:none --branch "$UPSTREAM_TAG" "$REPO_URL" openwrt
+          cd openwrt
+          echo "OPENWRT_COMMIT=$(git rev-parse --short HEAD)" >> "$GITHUB_ENV"
+          echo "SOURCE_COMMIT=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          echo "OPENWRT_PATH=$GITHUB_WORKSPACE/openwrt" >> "$GITHUB_ENV"
+          git show -s --format='OpenWrt %(describe:tags=true) %h %ci' HEAD || true
+
+      - name: 缓存下载源码包 dl
+        continue-on-error: true
+        uses: actions/cache@v4
+        with:
+          path: openwrt/dl
+          key: openwrt-2512-x64-dl-${{ github.run_id }}
+          restore-keys: |
+            openwrt-2512-x64-dl-
+
+      - name: 加载自定义软件源并执行 DIY 脚本（一）
+        run: |
+          set -euo pipefail
+          chmod +x "$DIY_P1_SH" "$DIY_P2_SH"
+          cd openwrt
+          "$GITHUB_WORKSPACE/$DIY_P1_SH"
+
+      - name: 缓存软件源 Git 仓库
+        uses: actions/cache@v4
+        with:
+          path: openwrt/feeds
+          key: openwrt-2512-feeds-${{ env.UPSTREAM_TAG }}-${{ github.run_id }}
+          restore-keys: |
+            openwrt-2512-feeds-${{ env.UPSTREAM_TAG }}-
+            openwrt-2512-feeds-
+
+      - name: 更新软件源
+        run: |
+          cd openwrt
+          ./scripts/feeds update -a
+
+      - name: 修复 iStore Makefile 版本格式并安装 luci-app-store
+        run: |
+          set -e
+          cd openwrt
+          # apk 生态不允许 PKG_VERSION 里出现 -rN，拆成 PKG_VERSION + PKG_RELEASE
+          for mf in \
+            feeds/istore/luci/taskd/Makefile \
+            feeds/istore/luci/luci-lib-taskd/Makefile \
+            feeds/istore/luci/luci-lib-xterm/Makefile
+          do
+            [ -f "$mf" ] || continue
+            if grep -qE 'PKG_VERSION:=[0-9.]+-r[0-9]+' "$mf"; then
+              echo "修复版本格式: $mf"
+              sed -i -E 's/PKG_VERSION:=([0-9.]+)-r([0-9]+)/PKG_VERSION:=\1\nPKG_RELEASE:=\2/' "$mf"
+            fi
+          done
+
+          if [ -f feeds/istore/luci/luci-lib-taskd/Makefile ]; then
+            sed -i -E 's/^LUCI_EXTRA_DEPENDS:=taskd$/LUCI_EXTRA_DEPENDS:=taskd (>=1.0.3)/' \
+              feeds/istore/luci/luci-lib-taskd/Makefile
+            if ! grep -qE 'LUCI_EXTRA_DEPENDS:=taskd \(>=' feeds/istore/luci/luci-lib-taskd/Makefile; then
+              sed -i -E 's/^LUCI_EXTRA_DEPENDS:=.*/LUCI_EXTRA_DEPENDS:=taskd (>=1.0.3)/' \
+                feeds/istore/luci/luci-lib-taskd/Makefile
+            fi
+          fi
+
+          if [ -f feeds/istore/luci/luci-app-store/Makefile ]; then
+            sed -i 's/^LUCI_DEPENDS:=.*/LUCI_DEPENDS:=+curl +libuci-lua +luci-lib-taskd/' \
+              feeds/istore/luci/luci-app-store/Makefile
+            if ! grep -qE 'LUCI_EXTRA_DEPENDS:=luci-lib-taskd \(>=' feeds/istore/luci/luci-app-store/Makefile; then
+              sed -i -E 's/^LUCI_EXTRA_DEPENDS:=.*/LUCI_EXTRA_DEPENDS:=luci-lib-taskd (>=1.0.19)/' \
+                feeds/istore/luci/luci-app-store/Makefile
+            fi
+            sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=/' feeds/istore/luci/luci-app-store/Makefile
+            if grep -qE '^PKG_VERSION:=0\.2\.1$' feeds/istore/luci/luci-app-store/Makefile; then
+              sed -i 's/^PKG_VERSION:=0\.2\.1$/PKG_VERSION:=0.2.1-r1/' feeds/istore/luci/luci-app-store/Makefile
+              sed -i 's/^PKG_RELEASE:=.*/PKG_RELEASE:=/' feeds/istore/luci/luci-app-store/Makefile
+            fi
+            grep -E 'LUCI_DEPENDS|LUCI_EXTRA_DEPENDS|PKG_VERSION|PKG_RELEASE' \
+              feeds/istore/luci/luci-app-store/Makefile || true
+          fi
+          ./scripts/feeds install -d y -p istore luci-app-store
+
+      - name: 安装全部软件源包
+        run: |
+          cd openwrt
+          ./scripts/feeds install -a
+
+      - name: 加载 25.12 配置并执行 DIY 脚本（二）
+        run: |
+          set -euo pipefail
+          [ -d files ] && mv files openwrt/files
+          cp "$CONFIG_FILE" openwrt/.config
+          cd openwrt
+          "$GITHUB_WORKSPACE/$DIY_P2_SH"
+
+      - name: 强制选中 iStore 及其运行依赖
+        run: |
+          set -e
+          cd openwrt
+          for pkg in \
+            curl libuci-lua luci-compat luci-lib-jsonc luci-lib-nixio \
+            luci-lib-taskd luci-lib-xterm taskd coreutils coreutils-stty \
+            coreutils-stat block-mount luci-app-store luci-i18n-store-zh-cn
+          do
+            sed -i "/CONFIG_PACKAGE_${pkg}=/d" .config
+            sed -i "/# CONFIG_PACKAGE_${pkg} is not set/d" .config
+            echo "CONFIG_PACKAGE_${pkg}=y" >> .config
+          done
+
+      - name: 缓存工具链与 ccache
+        uses: HiGarfield/cachewrtbuild@main
+        with:
+          ccache: true
+          mixkey: openwrt-2512-x64
+          prefix: ${{ env.OPENWRT_PATH }}
+
+      - name: 解析配置并预下载源码包
+        run: |
+          set -euo pipefail
+          cd openwrt
+          make defconfig
+          for pkg in \
+            luci-app-store luci-i18n-store-zh-cn luci-lib-taskd luci-lib-xterm taskd
+          do
+            sed -i "/CONFIG_PACKAGE_${pkg}=/d" .config
+            sed -i "/# CONFIG_PACKAGE_${pkg} is not set/d" .config
+            echo "CONFIG_PACKAGE_${pkg}=y" >> .config
+          done
+          make defconfig
+          if ! grep -q '^CONFIG_PACKAGE_luci-app-store=y' .config; then
+            echo "::error::luci-app-store 未选中，请检查依赖"
+            ./scripts/feeds list -r istore || true
+            exit 1
+          fi
+          echo "已启用包数量: $(grep -c '^CONFIG_PACKAGE_.*=y$' .config)"
+          make download -j"$(nproc)" || make download -j1 V=s
+          # 清理不完整的小文件；大型工具链 tarball 下次可快速重下，不占缓存空间
+          find dl -type f -size -1024c -delete 2>/dev/null || true
+          find dl -type f \( \
+            -name 'linux-*.tar.*' -o -name 'gcc-*.tar.*' -o -name 'binutils-*.tar.*' -o \
+            -name 'musl-*.tar.*' -o -name 'glibc-*.tar.*' -o -name 'rustc-*.tar.*' -o \
+            -name 'cargo-*.tar.*' -o -name 'go*.tar.*' -o -name 'cmake-*.tar.*' -o \
+            -name 'llvm-*.tar.*' -o -name 'node-v*.tar.*' \
+          \) -size +20M -delete 2>/dev/null || true
+          echo "dl 目录大小: $(du -sh dl | cut -f1)"
+          df -hT .
+
+      - name: 编译固件
+        id: compile
+        run: |
+          set -euo pipefail
+          cd openwrt
+          rm -rf build_dir/target-*/intel-microcode-*
+          echo "并行编译线程数: $(nproc)"
+          make -j"$(nproc)" || make -j1 || make -j1 V=s
+          echo "status=success" >> "$GITHUB_OUTPUT"
+          echo "FILE_DATE=$(date +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
+
+      - name: 整理固件与校验文件
+        id: organize
+        if: steps.compile.outputs.status == 'success'
+        run: |
+          set -euo pipefail
+          cd openwrt/bin/targets/*/*
+          echo "===== 原始固件产物 ====="
+          ls -lh
+          echo "KERNEL=$(cat *.manifest | grep '^kernel ' | head -n 1 | awk '{print $3}')" >> "$GITHUB_ENV"
+          STAGE="$GITHUB_WORKSPACE/release-files"
+          mkdir -p "$STAGE"
+          UEFI_SRC="openwrt-x86-64-generic-squashfs-combined-efi.img.gz"
+          BIOS_SRC="openwrt-x86-64-generic-squashfs-combined.img.gz"
+          for f in "$UEFI_SRC" "$BIOS_SRC"; do
+            if [ ! -f "$f" ]; then
+              echo "::error::未找到预期镜像 $f"
+              exit 1
+            fi
+          done
+          cp "$UEFI_SRC" "$STAGE/${FILE_NAME}-${FILE_DATE}-uefi.img.gz"
+          cp "$BIOS_SRC" "$STAGE/${FILE_NAME}-${FILE_DATE}-bios.img.gz"
+          # 同时保留 OpenWrt 原始的构建信息、软件包清单，便于审计与重放
+          cp config.buildinfo "$STAGE/config.buildinfo" 2>/dev/null || true
+          cp feeds.buildinfo "$STAGE/feeds.buildinfo" 2>/dev/null || true
+          cp version.buildinfo "$STAGE/version.buildinfo" 2>/dev/null || true
+          cp "openwrt-x86-64-generic.manifest" "$STAGE/" 2>/dev/null || true
+          cp sha256sums "$STAGE/openwrt-sha256sums.txt" 2>/dev/null || true
+          cd "$STAGE"
+          sha256sum *.img.gz > SHA256SUMS
+          ls -lh
+          echo "FIRMWARE=$STAGE" >> "$GITHUB_ENV"
+          echo "status=success" >> "$GITHUB_OUTPUT"
+
+      - name: 生成发布标签与 Release 说明
+        id: tag
+        if: steps.organize.outputs.status == 'success'
+        run: |
+          set -euo pipefail
+          RELEASE_TAG="${UPSTREAM_TAG}-r$(date +%Y%m%d-%H%M%S)"
+          RELEASE_DATE=$(date '+%Y-%m-%d %H:%M:%S %Z')
+          echo "release_tag=$RELEASE_TAG" >> "$GITHUB_OUTPUT"
+          UEFI_NAME="${FILE_NAME}-${FILE_DATE}-uefi.img.gz"
+          BIOS_NAME="${FILE_NAME}-${FILE_DATE}-bios.img.gz"
+          cat > release.md <<EOF
+          <!-- openwrt-upstream: ${UPSTREAM_TAG} -->
+          # OpenWrt ${UPSTREAM_TAG} · x86_64 固件
+
+          由 GitHub Actions 从 OpenWrt 官方源码自动构建，支持 **UEFI** 与传统 **BIOS** 启动。
+
+          ## 构建信息
+
+          | 项目 | 值 |
+          | --- | --- |
+          | 上游版本 | ${UPSTREAM_TAG} |
+          | 源码分支 | ${REPO_BRANCH} |
+          | 源码提交 | ${OPENWRT_COMMIT} |
+          | 目标平台 | x86_64 / generic（squashfs-combined） |
+          | 内核版本 | ${KERNEL} |
+          | 构建时间 | ${RELEASE_DATE} |
+          | 运行时工作流 | ${GITHUB_WORKFLOW} |
+          | 触发事件 | ${GITHUB_EVENT_NAME} |
+
+          ## 固件下载
+
+          - **UEFI 启动**：\`${UEFI_NAME}\`（适用于大多数现代主板）
+          - **Legacy BIOS 启动**：\`${BIOS_NAME}\`
+          - 校验文件：\`SHA256SUMS\`
+          - 同时附带 \`config.buildinfo\`、\`feeds.buildinfo\`、\`version.buildinfo\` 与软件包清单，便于核对与复现。
+
+          ## 使用提示
+
+          - 默认管理地址：\`http://192.168.18.1\`，用户名 \`root\`，默认无密码；请首次登录后立即修改密码。
+          - 下载后请先用 \`SHA256SUMS\` 校验，再解压 \`.img.gz\` 得到 \`.img\`。
+          - 首次启动会自动扩容根分区并初始化插件；插件首次启动可能需要下载数据，请确保网络可用。
+          - 升级前请备份配置；从其他分区布局或旧版本升级时建议不保留配置刷写。
+
+          ## 自动构建
+
+          仓库每天检查 OpenWrt 25.12 的最新稳定版 tag：发现尚未发布的新版本即自动编译并发布新的 Release。也可以手动触发 \`Build OpenWrt 25.12 x86_64\` 工作流重新构建当前版本。
+
+          构建配置与脚本基于 [GXNAS/OpenWrt_Build_R25.12_x64_v6.12](https://github.com/gxnas/OpenWrt_Build_R25.12_x64_v6.12)（MIT）以及 P3TERX 的 GitHub Actions 模板，详见仓库 README 与 LICENSE。
+          EOF
+
+      - name: 发布固件到 GitHub Release
+        if: steps.tag.outputs.release_tag != ''
+        uses: softprops/action-gh-release@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          name: OpenWrt ${{ needs.check.outputs.upstream_tag }} x86_64 · ${{ github.run_number }}
+          tag_name: ${{ steps.tag.outputs.release_tag }}
+          body_path: release.md
+          files: ${{ env.FIRMWARE }}/*
+          draft: false
+          prerelease: false
+          make_latest: true
+
+      - name: 清理旧 Actions 缓存（控制总占用 ≤10G）
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          DATA=$(gh cache list -R "$REPO" --limit 100 --json id,key,createdAt,sizeInBytes 2>/dev/null || echo '[]')
+          echo "===== 当前缓存列表 ====="
+          echo "$DATA" | jq -r '.[] | "\(.createdAt) \(.sizeInBytes // 0) \(.id) \(.key)"' || true
+          delete_ids=$(echo "$DATA" | jq -r '
+            ( [.[] | select(.key | test("dl-slim|CACHE_TOOLCHAIN|OpenWrt_Build_25"))] | map(.id) )
+            +
+            ( [.[] | select(.key | startswith("openwrt-2512-x64-dl-"))] | sort_by(.createdAt) | reverse | .[2:] | map(.id) )
+            +
+            ( [.[] | select((.key | test("openwrt-2512-x64")) and (.key | startswith("openwrt-2512-x64-dl-") | not))] | sort_by(.createdAt) | reverse | .[1:] | map(.id) )
+            +
+            ( [.[] | select(.key | startswith("openwrt-2512-feeds-"))] | sort_by(.createdAt) | reverse | .[1:] | map(.id) )
+            | unique | .[]
+          ')
+          if [ -z "$delete_ids" ]; then
+            echo "无需删除缓存"
+          else
+            for id in $delete_ids; do
+              echo "Deleting cache id=$id"
+              gh cache delete "$id" -R "$REPO" || true
+            done
+          fi
