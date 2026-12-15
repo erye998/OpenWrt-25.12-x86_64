@@ -209,7 +209,7 @@ jobs:
 
           ./scripts/feeds install -d y -p istore luci-app-store
 
-      - name: 适配 lucihttp 源码归档校验
+      - name: 适配 LuCI 源码归档校验与可选 OUI 图标依赖
         run: |
           set -euo pipefail
           cd openwrt
@@ -222,6 +222,20 @@ jobs:
           sed -i -E 's/^PKG_MIRROR_HASH:=.*/PKG_MIRROR_HASH:=skip/' "$mf"
           echo "===== lucihttp 源码校验设置 ====="
           grep -E '^(PKG_SOURCE_PROTO|PKG_SOURCE_VERSION|PKG_MIRROR_HASH):=' "$mf"
+
+          # Lean 的 luci-mod-admin-full 硬依赖 luci-app-oui（仅 DHCP 租约
+          # 列表的本地厂商图标增强，源码中明确为 optional enhancement）。
+          # 本固件只启用白名单中的 LuCI 应用，不安装 oui；去掉这个非必需的
+          # 硬依赖，避免最终 apk 安装 rootfs 时因缺少 luci-app-oui 失败。
+          adm=feeds/luci/modules/luci-mod-admin-full/Makefile
+          test -f "$adm"
+          sed -i 's/ +luci-app-oui//' "$adm"
+          if grep -q 'luci-app-oui' "$adm"; then
+            echo "::error::luci-mod-admin-full 仍依赖 luci-app-oui"
+            exit 1
+          fi
+          echo "===== luci-mod-admin-full 依赖设置 ====="
+          grep -E '^LUCI_DEPENDS:=' "$adm"
 
       - name: 安装全部软件源包
         run: |
@@ -292,6 +306,12 @@ jobs:
             fi
           done
           grep -q '^CONFIG_PACKAGE_netdata=y$' .config
+          # 可选 OUI 图标包不属于用户勾选的 13 个插件；对应的非必需
+          # 硬依赖已在上游 Lua 模块 Makefile 中去除，这里确认它未回流。
+          if grep -q '^CONFIG_PACKAGE_luci-app-oui=y$' .config; then
+            echo "::error::luci-app-oui 是可选增强，不应启用"
+            exit 1
+          fi
           # CSS 压缩只是构建期可选优化；必须关闭，否则 Lean luci.mk 会构建
           # csstidy/host，而其上游源码包目前哈希不匹配且镜像 404。
           if grep -q '^CONFIG_LUCI_CSSTIDY=y$' .config || grep -q '^CONFIG_PACKAGE_csstidy=y$' .config; then
