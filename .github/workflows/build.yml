@@ -275,12 +275,19 @@ jobs:
           echo "dl 目录大小: $(du -sh dl | cut -f1)"
           df -hT .
 
-      - name: 单独预编译 v2ray-plugin（提前验证 Go 模块下载）
+      - name: 准备编译工具链并单独预编译 v2ray-plugin
         run: |
           set -euo pipefail
           cd openwrt
           pkg="package/feeds/passwall_packages/v2ray-plugin"
           [ -f "$pkg/Makefile" ] || { echo "::error::未找到 $pkg/Makefile，请检查 passwall_packages 软件源"; exit 1; }
+          # 单独 make 某个软件包不会自动构建 tools/toolchain；必须先安装它们，
+          # 否则会在缺少 staging_dir/host/bin/sed 或交叉编译器时失败。
+          echo "===== 准备主机编译工具 tools/install ====="
+          make tools/install -j"$(nproc)"
+          echo "===== 准备交叉编译工具链 toolchain/install ====="
+          make toolchain/install -j"$(nproc)"
+          df -hT .
           echo "Go 模块代理: $GOPROXY"
           success=0
           for attempt in 1 2 3; do
