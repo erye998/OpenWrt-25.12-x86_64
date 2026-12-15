@@ -340,12 +340,22 @@ jobs:
         run: |
           set -euo pipefail
           cd openwrt
+          # Go 模块目录曾随 dl 缓存恢复后不完整，导致 xray-core 报
+          # "no required module provides package ...internal/..."。
+          # 它只是构建期依赖缓存，每次编译都从空目录经 GOPROXY 重新下载。
+          rm -rf dl/go-mod-cache
           rm -rf build_dir/target-*/intel-microcode-*
           echo "并行编译线程数: $(nproc)"
           echo "GOPROXY=$GOPROXY"
           make -j"$(nproc)" V=s
           echo "status=success" >> "$GITHUB_OUTPUT"
           echo "FILE_DATE=$(date +%Y%m%d-%H%M%S)" >> "$GITHUB_ENV"
+
+      - name: 清理构建期 Go 模块缓存
+        if: always()
+        run: |
+          rm -rf openwrt/dl/go-mod-cache
+          echo "已清理构建期 Go 模块缓存；dl 缓存仅保留源码包"
 
       - name: 整理固件与校验文件
         id: organize

@@ -78,7 +78,7 @@ gh workflow run build.yml --repo erye998/OpenWrt-25.12-x86_64
 4. `scripts/feeds update -a`；用 `sbwml/packages_lang_golang` `26.x` 替换官方 golang feed（适配 Go 1.26）；自动适配 LinkEase `istore` 源的 Makefile 并安装 `luci-app-store`；`scripts/feeds install -a`。
 5. 加载精简 `.config`，执行 [`diy-part2.sh`](diy_script/diy-part2.sh)：LAN 地址、conntrack、ttyd、Argon 默认主题等小改动。
 6. 恢复工具链/ccache；`make defconfig` 展开依赖；**断言 13 个白名单插件全部被选中、PassWall 仅 Nftables + Xray、其他可选引擎关闭**；`make download` 预下载源码。
-7. `make -j$(nproc) V=s` 并行编译（失败时日志完整保留）；收集 UEFI/BIOS 镜像、生成 `SHA256SUMS` 与构建信息。
+7. 清空 `dl/go-mod-cache` 后执行 `make -j$(nproc) V=s` 并行编译：Go 模块每次由 `GOPROXY` 重新下载，不跨构建缓存，避免恢复出不完整的模块目录；编译或失败结束后再次清理该目录，使 `dl` 缓存只保留源码包。日志完整保留；收集 UEFI/BIOS 镜像、生成 `SHA256SUMS` 与构建信息。
 8. `softprops/action-gh-release` 创建 Release 并上传全部文件；最后清理旧 Actions 缓存，尽量把占用控制在约 10 GB。
 
 冷构建需要重新下载工具链和源码、耗时较长（约 2–4 小时，视 GitHub runner 和网络而定）；点击 **Re-run all jobs** 或启用缓存命中后会快一些。构建过程中任何一步失败都不会发布半成品 Release。
