@@ -306,6 +306,10 @@ jobs:
             fi
           done
           grep -q '^CONFIG_PACKAGE_netdata=y$' .config
+          # 固件分区大小：内核 1024 MiB、rootfs 4096 MiB，避免被默认值或
+          # 其他配置片段覆盖。
+          grep -qx 'CONFIG_TARGET_KERNEL_PARTSIZE=1024' .config
+          grep -qx 'CONFIG_TARGET_ROOTFS_PARTSIZE=4096' .config
           # 可选 OUI 图标包不属于用户勾选的 13 个插件；对应的非必需
           # 硬依赖已在上游 Lua 模块 Makefile 中去除，这里确认它未回流。
           if grep -q '^CONFIG_PACKAGE_luci-app-oui=y$' .config; then
@@ -406,6 +410,8 @@ jobs:
           | 源码分支 | ${REPO_BRANCH} |
           | 源码提交 | ${OPENWRT_COMMIT} |
           | 目标平台 | x86_64 / generic（squashfs-combined） |
+          | 内核分区 | 1024 MiB |
+          | rootfs 根文件系统分区 | 4096 MiB |
           | 内核版本 | ${KERNEL} |
           | 构建时间 | ${RELEASE_DATE} |
           | 运行时工作流 | ${GITHUB_WORKFLOW} |

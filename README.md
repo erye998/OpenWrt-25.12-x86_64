@@ -33,7 +33,7 @@
 
 ## 二、固件默认设置
 
-- 目标：`x86_64 / generic`，SquashFS combined 镜像，同时输出 UEFI 与 Legacy BIOS 两种启动镜像，根分区默认 968 MB。
+- 目标：`x86_64 / generic`，SquashFS combined 镜像，同时输出 UEFI 与 Legacy BIOS 两种启动镜像；内核分区 1024 MiB，rootfs 根文件系统分区 4096 MiB。
 - 默认管理地址：`http://192.168.10.1`，用户名 `root`，**默认密码为空**，首次登录后请立刻设置密码。
 - 默认语言简体中文、时区 `Asia/Shanghai`，首选 Argon 主题。
 - 主机名 `OpenWrt-25.12`；NTP：阿里云、腾讯云、Apple、微软。
