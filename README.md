@@ -57,7 +57,7 @@
 
 | 触发方式 | 行为 |
 | --- | --- |
-| 每日定时检查（Cron `23 18 * * *`，北京时间约 02:23） | 读取 OpenWrt 最新的 `v25.12.*` 稳定 tag，与本仓库最近一次 Release 中记录的 `<!-- openwrt-upstream: ... -->` 比较；出现更新的稳定版且尚未成功发布时自动编译并发布 |
+| 每周五定时检查（Cron `23 18 * * 4`：UTC 周四 18:23，即北京时间周五 02:23） | 读取 OpenWrt 最新的 `v25.12.*` 稳定 tag，与本仓库最近一次 Release 中记录的 `<!-- openwrt-upstream: ... -->` 比较；出现更新的稳定版且尚未成功发布时自动编译并发布；版本没有更新则 `should_build=false`，跳过编译和发布 |
 | 手动运行 `Build OpenWrt 25.12 x86_64` | 立即按当前上游最新稳定 tag 编译并发布 |
 | 推送构建相关文件到 `main` | 立即重新编译并发布（修改 `config/`、`diy_script/`、`custom-packages/`、`files/` 或 workflow） |
 

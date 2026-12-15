@@ -3,7 +3,7 @@ name: Build OpenWrt 25.12 x86_64
 # 触发方式：
 #   1. 推送到 main 且修改了构建相关文件：立即编译
 #   2. 手动运行（Actions → Run workflow / gh workflow run）：立即编译
-#   3. 每天定时检查：上游 OpenWrt 25.12 发布新的稳定版 tag 时自动编译
+#   3. 每周五北京时间 02:23 定时检查：上游 OpenWrt 25.12 发布新的稳定版 tag 时自动编译，无更新则跳过
 on:
   workflow_dispatch:
   push:
@@ -16,8 +16,8 @@ on:
       - 'custom-packages/**'
       - 'files/**'
   schedule:
-    # 北京时间每天 02:23（UTC 18:23）
-    - cron: '23 18 * * *'
+    # 北京时间每周五 02:23（UTC 为每周四 18:23；GitHub Actions Cron 使用 UTC）
+    - cron: '23 18 * * 4'
 
 permissions:
   actions: write
@@ -443,7 +443,7 @@ jobs:
 
           ## 自动构建
 
-          仓库每天检查 OpenWrt 25.12 的最新稳定版 tag：发现尚未发布的新版本即自动编译并发布新的 Release。也可以手动触发 \`Build OpenWrt 25.12 x86_64\` 工作流重新构建当前版本。
+          仓库每周五北京时间 02:23 检查 OpenWrt 25.12 的最新稳定版 tag：发现尚未发布的新版本即自动编译并发布新的 Release；没有更新则跳过本次构建。也可以手动触发 \`Build OpenWrt 25.12 x86_64\` 工作流重新构建当前版本。
 
           构建配置与脚本基于 [GXNAS/OpenWrt_Build_R25.12_x64_v6.12](https://github.com/gxnas/OpenWrt_Build_R25.12_x64_v6.12)（MIT）以及 P3TERX 的 GitHub Actions 模板，详见仓库 README 与 LICENSE。
           EOF
