@@ -7,6 +7,24 @@ set -euo pipefail
 
 echo "========== DIY part 2: board and default settings =========="
 
+# Keep only the requested applications from the LuCI feed. Besides making the
+# image lean, this avoids Kconfig recursive-dependency errors from unrelated,
+# unselected Lean apps (for example homeproxy/sing-box-tiny, ipsec-vpnd/
+# strongswan and the two samba apps). firewall and package-manager are the
+# standard system pages, not third-party plugins.
+KEEP_LUCI_APPS=" quickstart netdata diskman store wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol firewall package-manager "
+for appdir in package/feeds/luci/luci-app-*; do
+  [ -e "$appdir" ] || [ -L "$appdir" ] || continue
+  app="${appdir##*/luci-app-}"
+  case "$KEEP_LUCI_APPS" in
+    *" $app "*) ;;
+    *)
+      echo "Removing unrequested LuCI application: $app"
+      rm -rf -- "$appdir"
+      ;;
+  esac
+done
+
 # Default LAN address: http://192.168.10.1
 sed -i 's/192.168.1.1/192.168.10.1/g' package/base-files/files/bin/config_generate
 
