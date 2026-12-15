@@ -278,6 +278,12 @@ jobs:
             fi
           done
           grep -q '^CONFIG_PACKAGE_netdata=y$' .config
+          # CSS 压缩只是构建期可选优化；必须关闭，否则 Lean luci.mk 会构建
+          # csstidy/host，而其上游源码包目前哈希不匹配且镜像 404。
+          if grep -q '^CONFIG_LUCI_CSSTIDY=y$' .config || grep -q '^CONFIG_PACKAGE_csstidy=y$' .config; then
+            echo "::error::可选的 csstidy 压缩器不应启用（其历史源码包已损坏/404）"
+            exit 1
+          fi
 
           echo "===== 已启用的 LuCI 应用（含系统自带基础应用） ====="
           grep -E '^CONFIG_PACKAGE_luci-app-[^=]+=y$' .config | sort
