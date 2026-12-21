@@ -79,7 +79,7 @@ gh workflow run build.yml --repo erye998/OpenWrt-25.12-x86_64
 1. `check`：查询上游最新稳定 tag、读取最近 Release 的版本标记，决定是否构建。
 2. 释放磁盘（移除 .NET/Android/Haskell/CodeQL/Docker 镜像），安装编译依赖，浅克隆官方源码到该 tag。
 3. 恢复 `dl` 源码包缓存；执行 [`diy-part1.sh`](diy_script/diy-part1.sh)：修正 x86 `intel-microcode` 并行打包、配置精选软件源、把 [`custom-packages/`](custom-packages/) 复制到 `package/`。
-4. `scripts/feeds update -a`；用 `sbwml/packages_lang_golang` `26.x` 替换官方 golang feed（适配 Go 1.26）；自动适配 LinkEase `istore` 源的 Makefile 并安装 `luci-app-store`；`scripts/feeds install -a`。
+4. `scripts/feeds update -a`；保留官方 `packages` 源的多版本 Go 工具链（默认 Go 1.26，需要 Go 1.27 的 xray-core 等包按依赖选用 `golang1.27/host`，不覆盖官方 `lang/golang`）；自动适配 LinkEase `istore` 源的 Makefile 并安装 `luci-app-store`；`scripts/feeds install -a`。
 5. 加载精简 `.config`，执行 [`diy-part2.sh`](diy_script/diy-part2.sh)：LAN 地址、conntrack、ttyd、Argon 默认主题等小改动。
 6. 恢复工具链/ccache；`make defconfig` 展开依赖；**断言 13 个白名单插件全部被选中、PassWall 启用 Nftables + Xray + Sing-box、中文翻译包齐全、其他可选引擎关闭，且 Intel iwlwifi 驱动/固件、11ac/ax/be 开关与 wpad 等 Wi-Fi 支持包全部被选中**；`make download` 预下载源码。
 7. 清空 `dl/go-mod-cache` 后执行 `make -j$(nproc) V=s` 并行编译：Go 模块每次由 `GOPROXY` 重新下载，不跨构建缓存，避免恢复出不完整的模块目录；编译或失败结束后再次清理该目录，使 `dl` 缓存只保留源码包。日志完整保留；收集 UEFI/BIOS 镜像、生成 `SHA256SUMS` 与构建信息。

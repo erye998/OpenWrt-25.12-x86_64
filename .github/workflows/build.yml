@@ -159,16 +159,6 @@ jobs:
           cd openwrt
           ./scripts/feeds update -a
 
-      - name: 切换为适配 Go 1.26 的 golang 软件源
-        run: |
-          set -e
-          cd openwrt
-          rm -rf feeds/packages/lang/golang
-          git clone --depth=1 -b 26.x https://github.com/sbwml/packages_lang_golang feeds/packages/lang/golang
-          test -f feeds/packages/lang/golang/golang/Makefile
-          echo "Go toolchain feed: $(git -C feeds/packages/lang/golang rev-parse --short HEAD)"
-          echo "Go version: $(sed -n 's/^PKG_VERSION:=//p' feeds/packages/lang/golang/golang/Makefile | head -n 1)"
-
       - name: 适配并安装 iStore 软件包
         run: |
           set -euo pipefail
