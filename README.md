@@ -32,6 +32,7 @@
 - 旧版全功能 GXNAS 配置保留在 [`config/original-legacy.config`](config/original-legacy.config) 仅供对照；你最初提供的 24.10 时代配置也仅作历史参考，**不参与编译**。
 - 部分第三方组件以源码形式内置在 [`custom-packages/`](custom-packages/)，避免从已失效的旧软件源克隆。当前内置：`ddns-go 6.18.2`、`luci-app-quickstart 0.18.0-r1`、`quickstart 0.18.0`、`luci-app-wrtbwmon 2.0.13`、`wrtbwmon 1.2.1-r3`、`luci-app-accesscontrol 1-r11`。
 - iStore 及其 `taskd`、`luci-lib-taskd`、`luci-lib-xterm` 由 LinkEase 官方 `istore` 源提供；构建时自动适配 OpenWrt 25.12 的依赖名和版本号格式（`PKG_VERSION` / `PKG_RELEASE`），这是 iStore 在 25.12 上正常生成配置的关键。
+- **iStore 简体中文界面**：`luci-app-store 0.2.1-r3` 的 `zh-cn.json` 前端翻译已完整，但数据包只带了把 `istore_vue_lang` 映射为 `zh-cn` 的 `iStore.zh-tw.lmo`，简体中文环境会回退为英文。仓库通过 [`files/usr/lib/lua/luci/i18n/iStore.zh-cn.lmo`](files/usr/lib/lua/luci/i18n/iStore.zh-cn.lmo) 补齐该语言映射，编译时随自定义 rootfs 覆盖层写入固件。
 
 ## 二、固件默认设置
 
