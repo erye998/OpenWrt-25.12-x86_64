@@ -12,7 +12,7 @@ echo "========== DIY part 2: board and default settings =========="
 # unselected Lean apps (for example homeproxy/sing-box-tiny, ipsec-vpnd/
 # strongswan and the two samba apps). firewall and package-manager are the
 # standard system pages, not third-party plugins.
-KEEP_LUCI_APPS=" quickstart netdata diskman store wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol firewall package-manager "
+KEEP_LUCI_APPS=" quickstart netdata diskman store wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol qemu firewall package-manager "
 for appdir in package/feeds/luci/luci-app-*; do
   [ -e "$appdir" ] || [ -L "$appdir" ] || continue
   app="${appdir##*/luci-app-}"

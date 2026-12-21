@@ -27,4 +27,22 @@ if [ -x /etc/init.d/netdata ]; then
     /etc/init.d/netdata start
 fi
 
+# Keep PassWall's local listeners protected by the loopback-only guard.
+if [ -x /etc/init.d/passwall-guard ]; then
+    /etc/init.d/passwall-guard enable
+fi
+
+# PXE/TFTP is provided by dnsmasq-full but ships disabled. tftp_root points
+# at a persistent directory on the overlay; no boot file is advertised and
+# udp/69 is not opened until enable_tftp is switched on in LuCI -> DHCP.
+mkdir -p /srv/tftp
+chmod 755 /srv/tftp
+if ! uci -q get dhcp.@dnsmasq[0].tftp_root >/dev/null 2>&1; then
+    uci set dhcp.@dnsmasq[0].tftp_root='/srv/tftp'
+fi
+if ! uci -q get dhcp.@dnsmasq[0].enable_tftp >/dev/null 2>&1; then
+    uci set dhcp.@dnsmasq[0].enable_tftp='0'
+fi
+uci commit dhcp
+
 exit 0

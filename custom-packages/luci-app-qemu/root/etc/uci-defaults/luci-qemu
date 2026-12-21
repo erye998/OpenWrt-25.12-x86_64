@@ -1,0 +1,21 @@
+#!/bin/sh
+
+# Create necessary directories
+mkdir -p /storage/qemu
+
+# Make init script executable
+chmod +x /etc/init.d/qemu
+
+# Make tap interface up scripts executable
+chmod +x /etc/qemu-ifup
+
+# Make tap interface down scripts executable
+chmod +x /etc/qemu-ifdown
+
+# OpenWrt 25.12 integration: expose the manager enabled by default and let
+# procd start autostart VMs after boot. The stock config is disabled.
+uci -q set qemu.@global[0].enabled='1'
+uci -q commit qemu
+/etc/init.d/qemu enable
+
+exit 0

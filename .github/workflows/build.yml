@@ -15,6 +15,7 @@ on:
       - 'diy_script/**'
       - 'custom-packages/**'
       - 'files/**'
+      - 'vendor/**'
   schedule:
     # 北京时间每周五 02:23（UTC 为每周四 18:23；GitHub Actions Cron 使用 UTC）
     - cron: '23 18 * * 4'
@@ -199,6 +200,29 @@ jobs:
 
           ./scripts/feeds install -d y -p istore luci-app-store
 
+      - name: 使用上游 Argon v3.2.2 主题（适配 OpenWrt 25.12 并保留项目链接）
+        run: |
+          set -euo pipefail
+          cd openwrt
+          src="$GITHUB_WORKSPACE/vendor/argon-v3.2.2"
+          dst=feeds/luci/themes/luci-theme-argon
+          test -f "$src/Makefile"
+          grep -qx 'PKG_VERSION:=3.2.2' "$src/Makefile"
+          test -d "$dst"
+          # 替换 Lean 源中只适配旧版 LuCI 的旧主题；只替换这一棵目录，
+          # 不删除 feeds 索引仍然引用的旧 luci-app-argon-config 源码。
+          rm -rf "$dst"
+          cp -a "$src" "$dst"
+          echo "===== Argon 主题版本与入口 ====="
+          grep -E '^(PKG_VERSION|PKG_RELEASE|LUCI_BASENAME|PKG_LICENSE):=' "$dst/Makefile"
+          test -f "$dst/ucode/template/themes/argon/footer.ut"
+          grep -Fq 'href="https://github.com/erye998/OpenWrt-25.12-x86_64"' \
+            "$dst/ucode/template/themes/argon/footer.ut"
+          grep -Fq 'href="https://github.com/erye998/OpenWrt-25.12-x86_64"' \
+            "$dst/ucode/template/themes/argon/footer_login.ut"
+          # 旧配置应用带有名为 luci-app-argon-config 的 ucode 模板，会与
+          # v3 内置配置页冲突；配置中已明确禁用它，后续安装不会包含旧包。
+
       - name: 适配 LuCI 源码归档校验与可选 OUI 图标依赖
         run: |
           set -euo pipefail
@@ -258,7 +282,7 @@ jobs:
           # 再跑一次，确保依赖展开稳定
           make defconfig
 
-          required_apps="quickstart netdata diskman store wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol"
+          required_apps="quickstart netdata diskman store wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol qemu"
           missing=0
           for app in $required_apps; do
             pkg="luci-app-$app"
@@ -283,7 +307,7 @@ jobs:
 
           # 简体中文必须随固件安装 .lmo 翻译目录，不能只写 luci.main.lang。
           grep -qx 'CONFIG_LUCI_LANG_zh_Hans=y' .config
-          required_i18n="base firewall package-manager quickstart netdata diskman wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol"
+          required_i18n="base firewall package-manager quickstart netdata diskman wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol qemu argon-config"
           missing=0
           for name in $required_i18n; do
             pkg="luci-i18n-${name}-zh-cn"
@@ -318,6 +342,51 @@ jobs:
             fi
           done
           grep -q '^CONFIG_PACKAGE_netdata=y$' .config
+
+          # Argon v3.2.2 (vendored) replaces the old Lean theme. Verify that
+          # the new settings page is selected and the legacy config app is not.
+          grep -qx 'CONFIG_PACKAGE_luci-theme-argon=y' .config
+          if grep -q '^CONFIG_PACKAGE_luci-app-argon-config=y$' .config; then
+            echo "::error::旧版 luci-app-argon-config 不应与 Argon v3 一同安装"
+            exit 1
+          fi
+          test -f package/feeds/luci/luci-theme-argon/ucode/template/themes/argon/footer.ut
+          grep -Fq 'href="https://github.com/erye998/OpenWrt-25.12-x86_64"' \
+            package/feeds/luci/luci-theme-argon/ucode/template/themes/argon/footer.ut
+
+          # QEMU/KVM virtual machines: emulator, UEFI firmware, kernel modules
+          # and the LuCI manager. These are explicit requirements, not implicit
+          # dependencies of some unrelated package.
+          required_vm="luci-app-qemu luci-compat qemu-x86_64-softmmu qemu-img qemu-bridge-helper qemu-firmware-seabios qemu-firmware-seavgabios qemu-firmware-pxe qemu-firmware-efi edk2-ovmf kmod-kvm-intel kmod-kvm-amd kmod-tun kmod-vhost-net kmod-vfio-pci socat"
+          missing_vm=0
+          for pkg in $required_vm; do
+            if grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "  [vm] ${pkg}=y"
+            else
+              echo "::error::QEMU/KVM 支持包 ${pkg} 未被选中"
+              missing_vm=1
+            fi
+          done
+          if [ "$missing_vm" != 0 ]; then
+            echo "===== QEMU/KVM 相关解析配置 ====="
+            grep -E '^#? ?CONFIG_(PACKAGE_(luci-app-qemu|qemu|edk2-ovmf|kmod-(kvm|tun|vhost|vfio)|socat|libbpf)|QEMU_)' .config | sort || true
+            make defconfig V=s 2>&1 | tail -n 80 || true
+            exit 1
+          fi
+          grep -E '^CONFIG_QEMU_(UI_VNC|DEV_USB)=y$' .config | sort
+
+          # Docker macvlan support (kmod-macvlan is the native kernel module).
+          grep -qx 'CONFIG_PACKAGE_kmod-macvlan=y' .config
+
+          # dnsmasq-full with the built-in TFTP server for PXE. TFTP itself
+          # stays disabled at runtime (see files/etc/uci-defaults). The full
+          # package also has to win over the base dnsmasq alternative.
+          grep -qx 'CONFIG_PACKAGE_dnsmasq-full=y' .config
+          grep -qx 'CONFIG_PACKAGE_dnsmasq_full_tftp=y' .config
+          if grep -q '^CONFIG_PACKAGE_dnsmasq=y$' .config; then
+            echo "::error::dnsmasq-full 与基础 dnsmasq 不能同时选中"
+            exit 1
+          fi
 
           # Intel Wi-Fi + Wi-Fi AP: iwlwifi (the router has Intel Wireless
           # 3165) needs the 11ac/11ax/11be feature symbols; 3165 uses the
@@ -446,11 +515,19 @@ jobs:
 
           ## 本次启用的插件（白名单）
 
-          \`luci-app-quickstart\` · \`luci-app-netdata\` · \`luci-app-diskman\` · \`luci-app-store\` · \`luci-app-wrtbwmon\` · \`luci-app-passwall\` · \`luci-app-ddns-go\` · \`luci-app-dockerman\` · \`luci-app-ttyd\` · \`luci-app-udpxy\` · \`luci-app-upnp\` · \`luci-app-accesscontrol\` · \`luci-app-wol\`
+          \`luci-app-quickstart\` · \`luci-app-netdata\` · \`luci-app-diskman\` · \`luci-app-store\` · \`luci-app-wrtbwmon\` · \`luci-app-passwall\` · \`luci-app-ddns-go\` · \`luci-app-dockerman\` · \`luci-app-ttyd\` · \`luci-app-udpxy\` · \`luci-app-upnp\` · \`luci-app-accesscontrol\` · \`luci-app-wol\` · \`luci-app-qemu\`
 
           其余第三方插件（包括 turboacc、arpbind、poweroff、ramfree 等）均未启用。PassWall 启用 **Nftables 透明代理 + Xray + Sing-box 核心**，支持 AnyTLS 节点；其余可选内核/插件关闭。固件内置简体中文 LuCI 翻译包（含 PassWall 页面），默认主题为 Argon。
 
           **Wi-Fi 功能**：内置 Intel iwlwifi 驱动（实测无线网卡为 Intel Wireless 3165，所需 iwl7265D 固件已包含）、mac80211/cfg80211、wpad-basic-mbedtls（AP + 客户端）、iw/iwinfo、wifi-scripts 与 wireless-regdb，并附带 25.12 官方源中其余常见 Intel Wi-Fi 网卡固件。首次刷入后请到 LuCI「网络 → 无线」设置自己的 SSID 与密码；固件不预置开放热点。
+
+          **界面与容器**：默认主题为上游 **Argon v3.2.2**（OpenWrt 25.12 适配），保留上游设置页并内置简体中文，页脚项目链接指向本仓库。Docker 使用原生 \`kmod-macvlan\`（同时保留 Docker 自带的 macvlan 驱动回退）。
+
+          **QEMU/KVM 虚拟机**：包含 QEMU x86_64 全系统模拟器、\`qemu-img\`、桥接辅助程序、SeaBIOS/PXE/UEFI 固件、\`edk2-ovmf\`、Intel/AMD KVM 内核模块、tun/vhost-net/vfio-pci 与中文 LuCI「QEMU 虚拟机」管理页。默认已启用服务但不会自动创建或启动任何虚拟机；BIOS/UEFI 固件与磁盘镜像由用户自行创建。请按主机 CPU 选择 KVM 模块（两者均已内置），并按实际存储规划位于 \`/storage/qemu\` 的虚拟机磁盘。
+
+          **PXE/TFTP**：内置 \`dnsmasq-full\` 的 TFTP 服务及 LuCI PXE/TFTP 设置项，并预置持久目录 \`/srv/tftp\`。**默认关闭**（\`enable_tftp=0\`，不广播 \`dhcp_boot\`，不监听 UDP/69）。固件不包含任何 PXE 启动镜像。启用前请把自有引导文件放入持久存储（overlay 的 \`/srv/tftp\` 容量有限），再在 LuCI 的「网络 → DHCP 和 DNS → DHCP → PXE/TFTP」开启 TFTP、设置 TFTP root 与启动文件名，并放行 LAN 的 UDP/69 等所需端口。
+
+          **PassWall 本地监听保护**：内置 \`passwall-guard\`，仅在发现 PassWall 新增非回环监听时提示并记录，不自动修改节点、路由或防火墙。首次启动默认启用。
 
           ## 构建信息
 
@@ -489,6 +566,7 @@ jobs:
           EOF
 
       - name: 发布固件到 GitHub Release
+        id: publish
         if: steps.tag.outputs.release_tag != ''
         uses: softprops/action-gh-release@v3
         env:
@@ -501,6 +579,28 @@ jobs:
           draft: false
           prerelease: false
           make_latest: true
+
+      - name: 仅保留本次最新成功发布的 Release
+        if: steps.publish.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CURRENT_TAG: ${{ steps.tag.outputs.release_tag }}
+        run: |
+          set -euo pipefail
+          REPO="${{ github.repository }}"
+          test -n "$CURRENT_TAG"
+          gh release view "$CURRENT_TAG" -R "$REPO" --json tagName,isDraft,isPrerelease \
+            --jq '"本次发布: \(.tagName) draft=\(.isDraft) prerelease=\(.isPrerelease)"'
+          mapfile -t old_tags < <(
+            gh release list -R "$REPO" --limit 100 --exclude-drafts \
+              --json tagName --jq '.[].tagName' | grep -Fxv "$CURRENT_TAG" || true
+          )
+          for tag in "${old_tags[@]}"; do
+            echo "删除旧 Release 及其标签: $tag"
+            gh release delete "$tag" -R "$REPO" --yes --cleanup-tag
+          done
+          echo "===== 当前已发布 Release ====="
+          gh release list -R "$REPO" --limit 100 --exclude-drafts --json tagName,publishedAt,isLatest
 
       - name: 清理旧 Actions 缓存（控制总占用 ≤10G）
         if: always()
