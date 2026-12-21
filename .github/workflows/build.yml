@@ -450,7 +450,7 @@ jobs:
 
           其余第三方插件（包括 turboacc、arpbind、poweroff、ramfree 等）均未启用。PassWall 启用 **Nftables 透明代理 + Xray + Sing-box 核心**，支持 AnyTLS 节点；其余可选内核/插件关闭。固件内置简体中文 LuCI 翻译包（含 PassWall 页面），默认主题为 Argon。
 
-          **Wi-Fi 功能**：内置 Intel `iwlwifi` 驱动（实测无线网卡为 Intel Wireless 3165，所需固件 `iwl7265D` 已包含）、`mac80211`/`cfg80211`、`wpad-basic-mbedtls`（AP + 客户端）、`iw`/`iwinfo`、`wifi-scripts` 与 `wireless-regdb`，并附带 25.12.6 源中其余常见 Intel Wi-Fi 网卡固件。首次刷入后请到 LuCI「网络 → 无线」设置自己的 SSID 与密码；固件不预置开放热点。
+          **Wi-Fi 功能**：内置 Intel iwlwifi 驱动（实测无线网卡为 Intel Wireless 3165，所需 iwl7265D 固件已包含）、mac80211/cfg80211、wpad-basic-mbedtls（AP + 客户端）、iw/iwinfo、wifi-scripts 与 wireless-regdb，并附带 25.12 官方源中其余常见 Intel Wi-Fi 网卡固件。首次刷入后请到 LuCI「网络 → 无线」设置自己的 SSID 与密码；固件不预置开放热点。
 
           ## 构建信息
 
