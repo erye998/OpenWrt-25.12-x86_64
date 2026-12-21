@@ -1,10 +1,10 @@
-# OpenWrt 25.12 x86_64 精简自动构建
+# OpenWrt 25.12 x86_64 自动构建
 
 使用 **GitHub Actions** 从 [OpenWrt 官方源码](https://github.com/openwrt/openwrt) 构建 x86_64 固件，并发布到本仓库的 **Releases**。当前跟踪 `openwrt-25.12` 分支最新的稳定版 tag（创建时为 `v25.12.6`）。
 
 ## 一、启用哪些插件
 
-实际编译配置是 [`config/openwrt-25.12-x86_64.config`](config/openwrt-25.12-x86_64.config)。
+编译配置是 [`config/openwrt-25.12-x86_64.config`](config/openwrt-25.12-x86_64.config)。
 
 | # | 插件名 | 作用 | 源码来源 |
 | --- | --- | --- | --- |
