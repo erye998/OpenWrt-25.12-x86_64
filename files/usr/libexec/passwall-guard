@@ -1,0 +1,126 @@
+#!/bin/sh
+# PassWall boot-time safety guard for this firmware.
+#
+# 1. Keep the local, unauthenticated SOCKS helper on loopback: 127.0.0.1:1070.
+# 2. If the saved default node vanished after a subscription update, keep the
+#    working node and fall back to another concrete node when necessary.
+# 3. If no concrete node exists at all, disable PassWall instead of leaving a
+#    half-configured transparent proxy that can disrupt the whole router.
+#
+# This script only reads PassWall's own UCI sections and never prints node
+# addresses, ports, credentials or subscription URLs to stdout/logs.
+
+CONFIG=passwall
+DRY_RUN="${PASSWALL_GUARD_DRY_RUN:-0}"
+
+say() {
+	echo "passwall-guard: $*"
+	logger -t passwall-guard "$*" 2>/dev/null || true
+}
+
+get_global() {
+	uci -q get "${CONFIG}.@global[0].$1" 2>/dev/null || true
+}
+
+section_type() {
+	uci -q get "${CONFIG}.$1" 2>/dev/null || true
+}
+
+# A usable node is a real nodes/socks section with an address and a port.
+# Subscription summaries such as the old 'myshunt' placeholder do not qualify.
+valid_node() {
+	local sec="$1"
+	[ -n "$sec" ] || return 1
+	case "$sec" in
+		*[!A-Za-z0-9_]*) return 1 ;;
+	esac
+	case "$(section_type "$sec")" in
+		nodes|socks) ;;
+		*) return 1 ;;
+	esac
+	[ -n "$(uci -q get "${CONFIG}.${sec}.address" 2>/dev/null)" ] || return 1
+	[ -n "$(uci -q get "${CONFIG}.${sec}.port" 2>/dev/null)" ] || return 1
+	return 0
+}
+
+pick_fallback() {
+	local sec
+	# Prefer the explicit TCP/UDP node references when they still point to a
+	# concrete node.
+	for sec in "$(get_global tcp_node)" "$(get_global udp_node)"; do
+		if valid_node "$sec"; then
+			printf '%s' "$sec"
+			return 0
+		fi
+	done
+	# Then scan real proxy nodes, followed by local SOCKS definitions.
+	for kind in nodes socks; do
+		for sec in $(uci -q show "$CONFIG" 2>/dev/null | \
+			sed -n "s/^${CONFIG}\.\([A-Za-z0-9_]*\)=${kind}\$/\1/p"); do
+			if valid_node "$sec"; then
+				printf '%s' "$sec"
+				return 0
+			fi
+		done
+	done
+	return 1
+}
+
+uci_available() {
+	[ -x /sbin/uci ] || command -v uci >/dev/null 2>&1
+}
+
+uci_available || exit 0
+[ "$(uci -q get "${CONFIG}.@global[0]" 2>/dev/null)" = "global" ] || exit 0
+
+changed=0
+active="$(get_global enabled)"
+current="$(get_global node)"
+
+if valid_node "$current"; then
+	[ "$DRY_RUN" = "1" ] && say "保存的默认节点仍有效，保留不变"
+else
+	replacement="$(pick_fallback)"
+	if [ -n "$replacement" ]; then
+		say "保存的默认节点缺失或无效，切换到一个可用节点"
+		if [ "$DRY_RUN" != "1" ]; then
+			uci -q set "${CONFIG}.@global[0].node=$replacement"
+			changed=1
+		fi
+	else
+		say "没有找到可用节点；禁用 PassWall 透明代理以保障正常联网"
+		if [ "$DRY_RUN" != "1" ] && [ "$active" != "0" ]; then
+			uci -q set "${CONFIG}.@global[0].enabled=0"
+			changed=1
+		fi
+	fi
+fi
+
+set_global() {
+	local key="$1" want="$2" have
+	have="$(get_global "$key")"
+	[ "$have" = "$want" ] && return 0
+	say "设置 ${key}=${want}（原值：${have:-未设置}）"
+	if [ "$DRY_RUN" != "1" ]; then
+		uci -q set "${CONFIG}.@global[0].${key}=${want}"
+		changed=1
+	fi
+}
+
+# PassWall 25.12 hard-codes the unauthenticated core SOCKS listener to these
+# two settings. Bind it to loopback only and keep the reviewed local port.
+set_global node_socks_bind_local 1
+set_global node_socks_port 1070
+
+if [ "$DRY_RUN" = "1" ]; then
+	exit 0
+fi
+if [ "$changed" = "1" ]; then
+	if uci -q commit "$CONFIG"; then
+		say "已提交 PassWall 安全配置"
+	else
+		say "提交 PassWall 配置失败"
+		exit 1
+	fi
+fi
+exit 0

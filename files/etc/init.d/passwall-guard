@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+
+START=98
+STOP=10
+
+start() {
+	[ -x /usr/libexec/passwall-guard ] && /usr/libexec/passwall-guard
+}
+
+reload() {
+	start
+}
