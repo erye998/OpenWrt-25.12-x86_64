@@ -291,13 +291,35 @@ jobs:
             exit 1
           fi
 
-          # PassWall 仅启用 Nftables 透明代理和 Xray 核心，避免引入体积大且
-          # 易受外部下载影响的 V2ray/Sing-box/ShadowsocksR 等可选内核。
+          # 简体中文必须随固件安装 .lmo 翻译目录，不能只写 luci.main.lang。
+          grep -qx 'CONFIG_LUCI_LANG_zh_Hans=y' .config
+          required_i18n="base firewall package-manager quickstart netdata diskman wrtbwmon passwall ddns-go dockerman ttyd udpxy upnp accesscontrol wol"
+          missing=0
+          for name in $required_i18n; do
+            pkg="luci-i18n-${name}-zh-cn"
+            if grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
+              echo "  [i18n] ${pkg}=y"
+            else
+              echo "::error::简体中文翻译包 ${pkg} 未被选中"
+              missing=1
+            fi
+          done
+          if [ "$missing" != 0 ]; then
+            echo "===== 中文翻译包缺失，相关配置如下 ====="
+            grep -E '^(# )?CONFIG_(PACKAGE_luci-i18n-[^=]+|LUCI_LANG_zh_Hans)' .config | grep -E 'zh-cn|zh_Hans' | sort || true
+            exit 1
+          fi
+
+          # PassWall：Nftables 透明代理 + Xray + Sing-box。Sing-box 为 AnyTLS
+          # 节点提供核心（要求 >= 1.12，软件源当前为 1.14.10）；其余可选
+          # 内核/插件仍关闭，避免臃肿和无关的第三方下载失败。
           grep -qx 'CONFIG_PACKAGE_luci-app-passwall_Nftables_Transparent_Proxy=y' .config
           grep -qx 'CONFIG_PACKAGE_luci-app-passwall_INCLUDE_Xray=y' .config
+          grep -qx 'CONFIG_PACKAGE_luci-app-passwall_INCLUDE_SingBox=y' .config
+          grep -qx 'CONFIG_PACKAGE_sing-box=y' .config
           for opt in Iptables_Transparent_Proxy Geoview SmartDNS Haproxy Hysteria NaiveProxy \
             Shadowsocks_Rust_Client Shadowsocks_Rust_Server ShadowsocksR_Libev_Client \
-            ShadowsocksR_Libev_Server Shadow_TLS Simple_Obfs SingBox V2ray_Geodata \
+            ShadowsocksR_Libev_Server Shadow_TLS Simple_Obfs V2ray_Geodata \
             V2ray_Plugin Xray_Plugin; do
             if grep -q "^CONFIG_PACKAGE_luci-app-passwall_INCLUDE_${opt}=y$" .config || \
                grep -q "^CONFIG_PACKAGE_luci-app-passwall_${opt}=y$" .config; then
@@ -410,7 +432,7 @@ jobs:
 
           \`luci-app-quickstart\` · \`luci-app-netdata\` · \`luci-app-diskman\` · \`luci-app-store\` · \`luci-app-wrtbwmon\` · \`luci-app-passwall\` · \`luci-app-ddns-go\` · \`luci-app-dockerman\` · \`luci-app-ttyd\` · \`luci-app-udpxy\` · \`luci-app-upnp\` · \`luci-app-accesscontrol\` · \`luci-app-wol\`
 
-          其余第三方插件（包括 turboacc、arpbind、poweroff、ramfree 等）均未启用。PassWall 仅启用 **Nftables 透明代理 + Xray 核心**，其余可选内核/插件关闭。默认主题为 Argon。
+          其余第三方插件（包括 turboacc、arpbind、poweroff、ramfree 等）均未启用。PassWall 启用 **Nftables 透明代理 + Xray + Sing-box 核心**，支持 AnyTLS 节点；其余可选内核/插件关闭。固件内置简体中文 LuCI 翻译包（含 PassWall 页面），默认主题为 Argon。
 
           ## 构建信息
 
