@@ -328,6 +328,32 @@ jobs:
             fi
           done
           grep -q '^CONFIG_PACKAGE_netdata=y$' .config
+
+          # Intel Wi-Fi + Wi-Fi AP: iwlwifi (the router has Intel Wireless
+          # 3165) needs the 11ac/11ax/11be feature symbols; 3165 uses the
+          # iwl7265d firmware. Keep AP/client support and all common Intel
+          # firmware families available in the 25.12.6 package index.
+          for opt in DRIVER_11AC_SUPPORT DRIVER_11AX_SUPPORT DRIVER_11BE_SUPPORT; do
+            grep -qx "CONFIG_${opt}=y" .config || {
+              echo "::error::Intel Wi-Fi 必需的功能开关 CONFIG_${opt} 未启用"
+              exit 1
+            }
+          done
+          required_wifi="kmod-cfg80211 kmod-mac80211 kmod-iwlwifi iw iwinfo wifi-scripts wireless-regdb wpad-basic-mbedtls iwlwifi-firmware-iwl7265d iwlwifi-firmware-iwl7260 iwlwifi-firmware-iwl7265 iwlwifi-firmware-iwl3160 iwlwifi-firmware-iwl3168 iwlwifi-firmware-iwl8260c iwlwifi-firmware-iwl8265 iwlwifi-firmware-iwl9000 iwlwifi-firmware-iwl9260 iwlwifi-firmware-ax101 iwlwifi-firmware-ax200 iwlwifi-firmware-ax201 iwlwifi-firmware-ax210 iwlwifi-firmware-ax411 iwlwifi-firmware-be200 iwlwifi-firmware-iwl100 iwlwifi-firmware-iwl1000 iwlwifi-firmware-iwl105 iwlwifi-firmware-iwl135 iwlwifi-firmware-iwl2000 iwlwifi-firmware-iwl2030 iwlwifi-firmware-iwl5000 iwlwifi-firmware-iwl5150 iwlwifi-firmware-iwl6000g2 iwlwifi-firmware-iwl6000g2a iwlwifi-firmware-iwl6000g2b iwlwifi-firmware-iwl6050"
+          missing_wifi=0
+          for pkg in $required_wifi; do
+            if grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then
+              echo "  [wifi] ${pkg}=y"
+            else
+              echo "::error::Wi-Fi 支持包 ${pkg} 未被选中"
+              missing_wifi=1
+            fi
+          done
+          if [ "$missing_wifi" != 0 ]; then
+            echo "===== Wi-Fi 相关解析配置 ====="
+            grep -E '^#? ?CONFIG_(PACKAGE_(kmod-(cfg80211|mac80211|iwlwifi|ptp|rfkill)|iw|iwinfo|wifi-scripts|wireless-regdb|wpad|hostapd|iwlwifi-firmware-)|DRIVER_11)' .config | sort || true
+            exit 1
+          fi
           # 固件分区大小：内核 1024 MiB、rootfs 4096 MiB，避免被默认值或
           # 其他配置片段覆盖。
           grep -qx 'CONFIG_TARGET_KERNEL_PARTSIZE=1024' .config
@@ -433,6 +459,8 @@ jobs:
           \`luci-app-quickstart\` · \`luci-app-netdata\` · \`luci-app-diskman\` · \`luci-app-store\` · \`luci-app-wrtbwmon\` · \`luci-app-passwall\` · \`luci-app-ddns-go\` · \`luci-app-dockerman\` · \`luci-app-ttyd\` · \`luci-app-udpxy\` · \`luci-app-upnp\` · \`luci-app-accesscontrol\` · \`luci-app-wol\`
 
           其余第三方插件（包括 turboacc、arpbind、poweroff、ramfree 等）均未启用。PassWall 启用 **Nftables 透明代理 + Xray + Sing-box 核心**，支持 AnyTLS 节点；其余可选内核/插件关闭。固件内置简体中文 LuCI 翻译包（含 PassWall 页面），默认主题为 Argon。
+
+          **Wi-Fi 功能**：内置 Intel `iwlwifi` 驱动（实测无线网卡为 Intel Wireless 3165，所需固件 `iwl7265D` 已包含）、`mac80211`/`cfg80211`、`wpad-basic-mbedtls`（AP + 客户端）、`iw`/`iwinfo`、`wifi-scripts` 与 `wireless-regdb`，并附带 25.12.6 源中其余常见 Intel Wi-Fi 网卡固件。首次刷入后请到 LuCI「网络 → 无线」设置自己的 SSID 与密码；固件不预置开放热点。
 
           ## 构建信息
 

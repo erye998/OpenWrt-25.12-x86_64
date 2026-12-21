@@ -27,6 +27,7 @@
 - 系统必需的 LuCI 基础组件（`luci`、`luci-compat`、`luci-lua-runtime`、`luci-lib-jsonc`、`luci-lib-nixio`、`luci-app-firewall`、`luci-app-package-manager`）以及默认主题 Bootstrap / Argon 会随固件安装，它们不算额外第三方插件。
 - **PassWall 启用 Nftables 透明代理 + Xray + Sing-box 核心**。Sing-box 为 AnyTLS 节点提供核心（要求 ≥ 1.12；软件源当前锁定稳定版 1.14.10）。V2ray-Plugin、Xray-Plugin、Hysteria、ShadowsocksR、NaiveProxy 等其他可选组件保持关闭。
 - **简体中文随固件内置**：启用 `CONFIG_LUCI_LANG_zh_Hans=y`，并显式选用 LuCI 基础页面、防火墙、软件包管理及 12 个带翻译的应用的 `luci-i18n-*-zh-cn` 包；安装的是实际 `.lmo` 翻译文件，而不只是设置 `luci.main.lang`。构建前会逐项断言这些翻译包被选中。
+- **Intel Wi-Fi 与 Wi-Fi 热点功能**：实测路由器无线网卡为 Intel Wireless 3165（PCI `8086:3165`，位于 `0000:03:00.0`），因此固件启用 `kmod-iwlwifi`、`kmod-mac80211`、`kmod-cfg80211` 及必需的 `CONFIG_DRIVER_11AC_SUPPORT` / `11AX` / `11BE` 编译开关；`iwlwifi-firmware-iwl7265d` 提供 3165 所需的 `iwlwifi-7265D` 固件。另选入 `iwlwifi-firmware-iwl7260/iwl7265/iwl3160/iwl3168/iwl8260c/iwl8265/iwl9000/iwl9260/ax101/ax200/ax201/ax210/ax411/be200` 与旧款 Centrino 固件包，覆盖 25.12.6 软件源中全部常见 Intel iwlwifi 网卡。`wpad-basic-mbedtls` 同时提供无线接入点（hostapd）和客户端（wpa_supplicant）能力，配合 `iw`、`iwinfo`、`wifi-scripts`、`wireless-regdb`，刷入后可在 LuCI「网络 → 无线」扫描环境并配置 Wi-Fi。为安全起见不预设开放热点或 Wi-Fi 密码。
 - 其他第三方插件（TurboACC、arpbind、poweroff、ramfree 等）**没有启用**。iStore 中未预装的软件可以按需自行安装。
 - 旧版全功能 GXNAS 配置保留在 [`config/original-legacy.config`](config/original-legacy.config) 仅供对照；你最初提供的 24.10 时代配置也仅作历史参考，**不参与编译**。
 - 部分第三方组件以源码形式内置在 [`custom-packages/`](custom-packages/)，避免从已失效的旧软件源克隆。当前内置：`ddns-go 6.18.2`、`luci-app-quickstart 0.18.0-r1`、`quickstart 0.18.0`、`luci-app-wrtbwmon 2.0.13`、`wrtbwmon 1.2.1-r3`、`luci-app-accesscontrol 1-r11`。
@@ -39,6 +40,8 @@
 - 默认语言简体中文（内置中文翻译目录）、时区 `Asia/Shanghai`，首选 Argon 主题。
 - 主机名 `OpenWrt-25.12`；NTP：阿里云、腾讯云、Apple、微软。
 - `conntrack_max=65535`；ttyd 配置为自动以 root 登录（仅适合受信任内网，公网使用请自行修改或关闭）。
+- ttyd 管理入口位于 LuCI **系统 → 终端**（也可直接访问 `http://192.168.10.1:7681`），免密 root；请仅在可信内网使用，并建议设置 root 密码后关闭免密登录。
+- Wi-Fi：Intel 无线网卡驱动、固件与 AP/客户端组件均内置；首次进入 LuCI **网络 → 无线** 添加或编辑电台并设置 SSID、加密方式与密码后保存应用。
 - Netdata 使用官方轻量后端（`/etc/netdata/netdata.conf`、端口 19999），首次启动自动设为开机自启。
 - 没有 GXNAS 品牌、个人 Logo、Liquid 主题或 turboacc 等定制文件。
 
@@ -78,7 +81,7 @@ gh workflow run build.yml --repo erye998/OpenWrt-25.12-x86_64
 3. 恢复 `dl` 源码包缓存；执行 [`diy-part1.sh`](diy_script/diy-part1.sh)：修正 x86 `intel-microcode` 并行打包、配置精选软件源、把 [`custom-packages/`](custom-packages/) 复制到 `package/`。
 4. `scripts/feeds update -a`；用 `sbwml/packages_lang_golang` `26.x` 替换官方 golang feed（适配 Go 1.26）；自动适配 LinkEase `istore` 源的 Makefile 并安装 `luci-app-store`；`scripts/feeds install -a`。
 5. 加载精简 `.config`，执行 [`diy-part2.sh`](diy_script/diy-part2.sh)：LAN 地址、conntrack、ttyd、Argon 默认主题等小改动。
-6. 恢复工具链/ccache；`make defconfig` 展开依赖；**断言 13 个白名单插件全部被选中、PassWall 启用 Nftables + Xray + Sing-box、中文翻译包齐全、其他可选引擎关闭**；`make download` 预下载源码。
+6. 恢复工具链/ccache；`make defconfig` 展开依赖；**断言 13 个白名单插件全部被选中、PassWall 启用 Nftables + Xray + Sing-box、中文翻译包齐全、其他可选引擎关闭，且 Intel iwlwifi 驱动/固件、11ac/ax/be 开关与 wpad 等 Wi-Fi 支持包全部被选中**；`make download` 预下载源码。
 7. 清空 `dl/go-mod-cache` 后执行 `make -j$(nproc) V=s` 并行编译：Go 模块每次由 `GOPROXY` 重新下载，不跨构建缓存，避免恢复出不完整的模块目录；编译或失败结束后再次清理该目录，使 `dl` 缓存只保留源码包。日志完整保留；收集 UEFI/BIOS 镜像、生成 `SHA256SUMS` 与构建信息。
 8. `softprops/action-gh-release` 创建 Release 并上传全部文件；最后清理旧 Actions 缓存，尽量把占用控制在约 10 GB。
 
